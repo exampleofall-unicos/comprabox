@@ -190,7 +190,13 @@
                 {%- if use_quote_cards -%}
                   {%- assign eager = false -%}
                   {%- if lazy_load == false -%}{%- assign eager = true -%}{%- endif -%}
-                  {% render 'collection-grid2-card', product: product, section: section, capacity_metafield: 'custom.capacidad', eager: eager %}
+                  {% render 'collection-grid2-card',
+                    product: product,
+                    section: section,
+                    capacity_metafield: 'custom.capacidad',
+                    eager: eager,
+                    mobile_cart_icon: true
+                  %}
                 {%- else -%}
                   {% render 'card-product',
                     card_product: product,

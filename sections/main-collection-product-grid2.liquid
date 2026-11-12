@@ -2,7 +2,6 @@
 {%- render 'collection-grid2-assets' -%}
 {%- liquid
   assign form_id = 'CollectionGrid2Filters-' | append: section.id
-  assign sort_by = collection.sort_by | default: collection.default_sort_by
   assign availability_filter = collection.filters | where: 'param_name', 'filter.v.availability' | first
   assign category_filter = collection.filters | where: 'param_name', 'filter.p.t.category' | first
   assign category_param = section.settings.category_metafield | strip | prepend: 'filter.p.m.'
@@ -39,7 +38,7 @@
       <aside class="cg2-sidebar" aria-labelledby="FilterTitle-{{ section.id }}"{% unless show_sidebar %} hidden{% endunless %}>
         <div class="cg2-filter-top">
           <h2 id="FilterTitle-{{ section.id }}">Filtros</h2>
-          {%- if has_filters -%}<a href="{{ collection.url }}?sort_by={{ sort_by | url_encode }}">Limpiar filtros</a>{%- endif -%}
+          {%- if has_filters -%}<a href="{{ collection.url }}">Limpiar filtros</a>{%- endif -%}
         </div>
         <form id="{{ form_id }}" method="get" action="{{ collection.url }}" data-cg2-filters>
           {%- if availability_filter -%}
@@ -63,16 +62,7 @@
         </form>
       </aside>
       <div class="cg2-main">
-        <div class="cg2-toolbar">
-          <h2 class="cg2-title">{{ collection.title | escape }} <span class="cg2-count">({{ collection.products_count }} productos)</span></h2>
-          <div class="cg2-sort">
-            <label for="Grid2Sort-{{ section.id }}">{{ 'products.facets.sort_by_label' | t }}</label>
-            <select id="Grid2Sort-{{ section.id }}" name="sort_by" form="{{ form_id }}">
-              {%- for option in collection.sort_options -%}<option value="{{ option.value | escape }}" {% if option.value == sort_by %}selected{% endif %}>{{ option.name | escape }}</option>{%- endfor -%}
-            </select>
-            <button type="submit" class="button button--secondary" form="{{ form_id }}">Ordenar</button>
-          </div>
-        </div>
+        <h2 class="cg2-title">{{ collection.title | escape }} <span class="cg2-count">({{ collection.products_count }} productos)</span></h2>
         <ul class="cg2-active" role="list">
           {%- for filter in collection.filters -%}
             {%- for value in filter.active_values -%}<li><a href="{{ value.url_to_remove }}">{{ filter.label | escape }}: {{ value.label | escape }} <span aria-hidden="true">×</span><span class="visually-hidden">Quitar filtro</span></a></li>{%- endfor -%}
@@ -85,12 +75,12 @@
           <ul class="cg2-grid" role="list">
             {%- for product in collection.products -%}
               {%- assign eager = false -%}{%- if forloop.index <= 2 -%}{%- assign eager = true -%}{%- endif -%}
-              <li>{% render 'collection-grid2-card', product: product, section: section, eager: eager %}</li>
+              <li>{% render 'collection-grid2-card', product: product, section: section, eager: eager, mobile_cart_icon: true %}</li>
             {%- endfor -%}
           </ul>
           {%- if paginate.pages > 1 -%}{% render 'pagination', paginate: paginate, anchor: '' %}{%- endif -%}
         {%- else -%}
-          <div class="cg2-empty"><h3>No encontramos productos con estos filtros.</h3><a class="button button--secondary" href="{{ collection.url }}?sort_by={{ sort_by | url_encode }}">Limpiar filtros</a></div>
+          <div class="cg2-empty"><h3>No encontramos productos con estos filtros.</h3><a class="button button--secondary" href="{{ collection.url }}">Limpiar filtros</a></div>
         {%- endif -%}
       </div>
     </div>

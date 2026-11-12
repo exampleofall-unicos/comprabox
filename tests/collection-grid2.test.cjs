@@ -7,6 +7,10 @@ const dependencies = createRequire(resolve(__dirname, '../apps/quote-service/pac
 const { JSDOM, VirtualConsole } = dependencies('jsdom');
 const { Liquid } = dependencies('liquidjs');
 const read = (path) => readFileSync(resolve(__dirname, '..', path), 'utf8');
+const sectionTemplate = (name) => read(`sections/${name}.liquid`).split('{% schema %}')[0]
+  .replace(/{%-?\s*style\s*-?%}/g, '<style>')
+  .replace(/{%-?\s*endstyle\s*-?%}/g, '</style>')
+  .replace(/{%-?\s*(?:paginate [^%]+|endpaginate)\s*-?%}/g, '');
 
 async function verifyQuoteCards({ featured = false } = {}) {
   const routes = { cart_url: '/es/cart' };
@@ -36,11 +40,7 @@ async function verifyQuoteCards({ featured = false } = {}) {
   };
   let markup;
   if (featured) {
-    const template = read('sections/featured-collection.liquid').split('{% schema %}')[0]
-      .replace(/{%-?\s*style\s*-?%}/g, '<style>')
-      .replace(/{%-?\s*endstyle\s*-?%}/g, '</style>')
-      .replace(/{%-?\s*(?:paginate [^%]+|endpaginate)\s*-?%}/g, '');
-    markup = await liquid.parseAndRender(template, {
+    markup = await liquid.parseAndRender(sectionTemplate('featured-collection'), {
       routes,
       section: { id: 'featured', settings: {
         collection: { url: '/es/collections/all', title: 'Catálogo', all_products_count: 3, products: [product, product] },
@@ -49,15 +49,10 @@ async function verifyQuoteCards({ featured = false } = {}) {
       } },
     });
   } else {
-    const card = await liquid.renderFile('collection-grid2-card', {
-      product,
+    markup = await liquid.parseAndRender(sectionTemplate('main-collection-product-grid2'), {
       section: { id: 'grid', settings: { box_metafield: 'custom.unidades_por_caja', capacity_metafield: 'custom.capacidad' } },
+      collection: { url: '/es/collections/all', products_count: 1, products: [product], filters: [] },
     });
-    const dialog = await liquid.renderFile('collection-grid2-quantity', { section_id: 'grid', routes });
-    markup = `<collection-grid-quote>
-      <form data-cg2-filters method="get" action="/es/collections/all"></form>
-      ${card}${dialog}
-    </collection-grid-quote>`;
   }
   const virtualConsole = new VirtualConsole();
   virtualConsole.on('jsdomError', (error) => { throw error; });
@@ -104,6 +99,10 @@ async function verifyQuoteCards({ featured = false } = {}) {
       assert.equal(filters.action, 'https://example.com/es/collections/all');
       assert.equal(filters.elements.preview_theme_id.value, '99');
     }
+    assert.equal(find('.cg2-card-button--add').getAttribute('aria-label'), 'Agregar al carrito');
+    assert.equal(label('.cg2-card-cart-label'), 'Agregar al carrito');
+    assert.equal(find('.cg2-card-actions--compact .cg2-card-cart-icon svg').outerHTML,
+      find('[data-cg2-submit] svg').outerHTML);
 
     const [add, box] = document.querySelectorAll('[data-cg2-open]');
     for (const button of [add, box]) {
@@ -207,8 +206,7 @@ test('catalog renders only the four Search & Discovery filters in order on the c
   const liquid = new Liquid({ root: resolve(__dirname, '../snippets'), extname: '.liquid' });
   liquid.registerFilter('inline_asset_content', () => '<svg></svg>');
   liquid.registerFilter('t', (key) => key);
-  const template = read('sections/main-collection-product-grid2.liquid').split('{% schema %}')[0]
-    .replace(/{%-?\s*(?:style|endstyle|paginate [^%]+|endpaginate)\s*-?%}/g, '');
+  const template = sectionTemplate('main-collection-product-grid2');
   const facet = (param_name, label, value, active = false, type = 'list') => {
     const option = { param_name, label, value, count: 1, active, url_to_remove: '/collections/termos' };
     return { type, param_name, label, values: [option], active_values: active ? [option] : [] };
@@ -229,7 +227,12 @@ test('catalog renders only the four Search & Discovery filters in order on the c
     if (category === nativeCategory) filters.push(nativeCategory);
     const markup = await liquid.parseAndRender(template, {
       section: { id: 'grid', settings: { category_metafield: 'custom.categoria', capacity_metafield: 'custom.capacidad' } },
-      collection: { url: '/collections/termos', default_sort_by: 'best-selling', products: [], filters },
+      collection: {
+        url: '/collections/termos',
+        default_sort_by: 'best-selling',
+        sort_options: [{ value: 'best-selling', name: 'Más vendidos' }],
+        products: [], filters,
+      },
       routes: { cart_url: '/cart' },
     });
     const { window } = new JSDOM(markup);
@@ -245,7 +248,8 @@ test('catalog renders only the four Search & Discovery filters in order on the c
       ]);
       assert.deepEqual(groups.map((group) => group.open), [true, category === nativeCategory, false, true]);
       assert.equal(form.getAttribute('action'), '/collections/termos');
-      assert.equal(document.querySelector('.cg2-filter-top a').getAttribute('href'), '/collections/termos?sort_by=best-selling');
+      assert.equal(document.querySelector('[name="sort_by"]'), null);
+      assert.equal(document.querySelector('.cg2-filter-top a').getAttribute('href'), '/collections/termos');
     } finally {
       window.close();
     }

@@ -20,10 +20,7 @@
         </button>
       </quantity-input>
       <button type="submit" class="cg2-submit" data-cg2-submit aria-label="Agregar al carrito" disabled>
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="25" height="25" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
-          <path d="M2 3h2l2.3 12a1 1 0 0 0 1 .8H19M5 7h7m8 2-1.5 3.5H6M17 2v6m-3-3h6"/>
-          <circle cx="8" cy="20" r="1.5"/><circle cx="17" cy="20" r="1.5"/>
-        </svg>
+        {% render 'collection-grid2-cart-icon' %}
       </button>
     </div>
     <a class="cg2-cart-link" href="{{ routes.cart_url }}">Ver carrito</a>

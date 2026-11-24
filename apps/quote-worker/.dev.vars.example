@@ -1,0 +1,3 @@
+# Local testing only. Real credentials belong in Wrangler secrets.
+SHOPIFY_CLIENT_ID=REPLACE
+SHOPIFY_API_SECRET=REPLACE

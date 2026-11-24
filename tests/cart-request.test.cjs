@@ -130,7 +130,7 @@ test('Liquid request data remains valid JSON even with script-like product names
 test('theme wiring uses the cart preview and shares contact settings without duplicate form markup', () => {
   const read = (path) => readFileSync(resolve(__dirname, '..', path), 'utf8');
   const schema = (path) => JSON.parse(read(path).split('{% schema %}')[1].split('{% endschema %}')[0]);
-  assert.deepEqual(schema('sections/cart-preview-co.liquid').settings, schema('sections/contact-form.liquid').settings);
+  assert.deepEqual(schema('sections/cart-preview-co.liquid').settings.filter(setting => setting.id !== 'draft_requests_enabled'), schema('sections/contact-form.liquid').settings);
   assert.match(read('sections/contact-form.liquid'), /render 'contact-quote-content'/);
   assert.match(read('sections/cart-preview-co.liquid'), /cart_preview: true/);
   assert.equal(JSON.parse(read('templates/cart.preview-co.json').replace(/^\/\*[\s\S]*?\*\//, '')).sections.preview.type, 'cart-preview-co');
@@ -226,14 +226,14 @@ test('changing quantity across price tiers updates the cart, the preview and the
 });
 test('preview puts the bold product list inside the form and removes the sidebar without changing the contact page', async () => {
   const cart = { items: [{ title: 'Termo seleccionado', quantity: 5000 }], original_total_price: 1000 };
-  const engine = new Liquid({ root: resolve(__dirname, '../snippets'), extname: '.liquid', globals: { cart } });
+  const engine = new Liquid({ root: resolve(__dirname, '../snippets'), extname: '.liquid', globals: { cart, customer: { id: 42 } } });
   const content = readFileSync(resolve(__dirname, '../snippets/contact-quote-content.liquid'), 'utf8')
     .replace(/{% style %}/g, '<style>').replace(/{% endstyle %}/g, '</style>')
-    .replace(/{% form 'contact', id: form_id, class: 'quote-form' %}/g, '<form class="quote-form">')
+    .replace(/{% form 'contact',[^%]+%}/g, '<form class="quote-form">')
     .replace(/{% endform %}/g, '</form>');
   for (const cart_preview of [false, true]) {
     const html = await engine.parseAndRender(content, {
-      cart_preview, section: { id: 'preview', settings: { show_sidebar: true }, blocks: [] },
+      cart_preview, section: { id: 'preview', settings: { show_sidebar: true, draft_requests_enabled: true }, blocks: [] },
       cart: { items: [{ title: 'Termo seleccionado', quantity: 5000 }], original_total_price: 1000 }, form: {},
     });
     const dom = new JSDOM(html);
@@ -244,4 +244,34 @@ test('preview puts the bold product list inside the form and removes the sidebar
       if (cart_preview) assert.equal(dom.window.document.querySelector('form [data-cart-request-summary] strong').textContent, 'Termo seleccionado');
     } finally { dom.window.close(); }
   }
+});
+
+test('one quote click sends the actual cart selection and displays order success without contact delivery', async () => {
+  const dom = browser({ preview: true });
+  try {
+    const w = dom.window, form = w.document.querySelector('form');
+    form.dataset.quoteSubmit = ''; form.dataset.quoteCustomer = '42'; form.dataset.quoteEndpoint = '/apps/comprabox-quotes';
+    form.elements.namedItem('contact[email]').value = 'cliente@example.com';
+    Object.defineProperty(w.crypto, 'subtle', { value: require('node:crypto').webcrypto.subtle });
+    w.TextEncoder = TextEncoder; w.scrollTo = () => {};
+    const result = w.document.createElement('div');
+    result.dataset.quoteResult = ''; result.tabIndex = -1; form.append(result);
+    w.document.body.insertAdjacentHTML('beforeend', readFileSync(resolve(__dirname, '../snippets/quote-order-confirmation.liquid'), 'utf8'));
+    w.HTMLFormElement.prototype.requestSubmit = () => assert.fail('Must use native order receipt, not contact delivery');
+    let creates = 0;
+    w.fetch = async (url, options) => {
+      assert.equal(url, '/apps/comprabox-quotes/orders');
+      const input = JSON.parse(options.body);
+      assert.equal(input.lines[0].quantity, 1);
+      assert.equal(input.contact.email, 'cliente@example.com');
+      creates++; return Response.json({ state: 'confirmed', requestId: input.requestId, orderId: 'gid://shopify/Order/11', name: '#1011' });
+    };
+    w.eval(readFileSync(resolve(__dirname, '../assets/quote-submit.js'), 'utf8'));
+    const submit = () => form.dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true }));
+    submit(); submit(); await new Promise(resolve => setTimeout(resolve, 30));
+    assert.equal(creates, 1);
+    assert.match(w.document.body.textContent, /pedido ha sido creado con éxito/);
+    assert.match(w.document.body.textContent, /#1011/);
+    assert.equal(w.document.querySelector('form'), null);
+  } finally { dom.window.close(); }
 });

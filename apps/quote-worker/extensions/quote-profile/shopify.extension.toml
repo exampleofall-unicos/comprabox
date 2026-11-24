@@ -1,0 +1,14 @@
+api_version = "2026-10"
+
+[[extensions]]
+name = "Datos para cotizar"
+handle = "comprabox-quote-profile"
+uid = "d258b052-cfc8-fdaa-04c6-6a2a3d6d49d40cd3c146"
+type = "ui_extension"
+
+[[extensions.targeting]]
+module = "./src/Profile.jsx"
+target = "customer-account.profile.block.render"
+
+[extensions.capabilities]
+api_access = true

@@ -1,6 +1,8 @@
 <script src="{{ 'quote-pricing.js' | asset_url }}" defer="defer"></script>
 <script src="{{ 'cart-request.js' | asset_url }}" defer="defer"></script>
+<script src="{{ 'quote-submit.js' | asset_url }}" defer="defer"></script>
 {% render 'cart-request-data' %}
+{% render 'quote-order-confirmation' %}
 {% render 'contact-quote-content', section: section, cart_preview: true %}
 
 {% schema %}
@@ -15,6 +17,13 @@
     ]
   },
   "settings": [
+    {
+      "type": "checkbox",
+      "id": "draft_requests_enabled",
+      "label": "Habilitar pedidos de cotización",
+      "info": "Requiere permisos para crear pedidos y la integración con Cloudflare configurada.",
+      "default": false
+    },
     {
       "type": "header",
       "content": "Iconos de botones"

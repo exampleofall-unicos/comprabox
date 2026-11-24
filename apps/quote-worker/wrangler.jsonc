@@ -1,0 +1,24 @@
+{
+    "$schema":  "node_modules/wrangler/config-schema.json",
+    "name":  "comprabox-cotizaciones",
+    "main":  "src/worker.mjs",
+    "compatibility_date":  "2026-11-24",
+    "workers_dev":  true,
+    "vars":  {
+                 "SHOPIFY_SHOP":  "garsci-jy.myshopify.com",
+                 "SHOPIFY_API_VERSION":  "2026-10",
+                 "SHOPIFY_PUBLICATION_ID":  "gid://shopify/Publication/311995498808",
+                 "QUOTE_ENABLED":  "true",
+                 "ORDER_REQUESTS_ENABLED":  "true",
+                 "USD_METAFIELD":  "custom.precio_usd",
+                 "BOX_METAFIELD":  "custom.unidades_por_caja"
+             },
+    "d1_databases":  [
+                         {
+                             "binding":  "DB",
+                             "database_name":  "comprabox-cotizaciones-db",
+                             "database_id":  "74b1befb-9e98-4735-8b73-b04feea29e44",
+                             "migrations_dir":  "migrations"
+                         }
+                     ]
+}

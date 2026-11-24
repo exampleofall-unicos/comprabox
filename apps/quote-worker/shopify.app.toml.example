@@ -1,0 +1,25 @@
+client_id = "REPLACE_CLIENT_ID"
+name = "Comprabox Cotizaciones"
+application_url = "https://comprabox-cotizaciones.facucomprabox.workers.dev/health"
+embedded = false
+
+[access_scopes]
+scopes = "read_products,read_publications,read_customers,write_customers,write_orders,write_draft_orders,write_app_proxy,customer_read_customers,customer_write_customers"
+
+[auth]
+redirect_urls = []
+
+[webhooks]
+api_version = "2026-10"
+
+[app_proxy]
+url = "https://comprabox-cotizaciones.facucomprabox.workers.dev/proxy"
+prefix = "apps"
+subpath = "comprabox-quotes"
+
+[customer.metafields.app.quote_profile]
+type = "json"
+name = "Datos para cotizar"
+description = "Empresa, CUIT, provincia y WhatsApp para los pedidos de cotización."
+access.customer_account = "read_write"
+access.admin = "merchant_read_write"

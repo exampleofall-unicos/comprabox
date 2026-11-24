@@ -1,5 +1,14 @@
 # Carrito con cantidades solicitadas
 
+La revisión admite crear pedidos pendientes de pago mediante `apps/quote-worker`
+(Cloudflare Workers + D1). El botón **Cotizar pedido** crea el pedido en un solo
+clic, sin checkout ni transacción, y solicita la confirmación nativa de Shopify.
+Requiere sesión de cliente, app proxy configurado y activar **Habilitar pedidos
+de cotización**. El ID existente del ajuste se conserva. Con ese ajuste apagado
+se mantiene el formulario de contacto anterior; activado, los invitados deben
+iniciar sesión para crear un pedido asociado a su cuenta.
+Ver `apps/quote-worker/README.md` para despliegue y prueba de aceptación.
+
 El carrito principal conserva las líneas de Shopify y permite indicar cantidades
 enteras positivas sin consultar el stock. Las cantidades solicitadas se guardan
 en `localStorage`, por tienda y clave de línea. No cambian las reservas ni el
@@ -26,11 +35,31 @@ se sitúa arriba a la derecha de la bolsa y emite un anillo de pulso cada tres
 segundos, manteniendo el punto central circular y visible. Desaparece al vaciar el carrito. Si el
 dispositivo solicita reducir movimiento, la notificación permanece estática.
 
-En la revisión, producto y cantidad se completan desde el carrito. El formulario
-de contacto de Shopify recibe las variantes, SKU, propiedades visibles, planes de
-venta, cantidades, notas y precios de referencia en `contact[Detalle del pedido]`.
-No crea una orden ni cobra al cliente. Los descuentos y los precios finales deben
-confirmarse al cotizar; los importes mostrados usan el precio unitario original.
+En la revisión, producto y cantidad se completan desde el carrito. El detalle visible
+incluye variantes, SKU, propiedades, planes de venta, cantidades y notas.
+El envío pasa por el app proxy: el servidor valida la identidad y los productos,
+recalcula los importes y crea un pedido real con estado de pago pendiente.
+La confirmación reemplaza el contenido por una pantalla blanca, check verde y
+el mensaje **Tu pedido ha sido creado con éxito. En breve recibirás la confirmación.**
+La notificación de pedido se solicita con `sendReceipt: true`; el flujo no envía
+otro formulario de contacto. El servicio conserva el mismo identificador ante
+reintentos y reconcilia respuestas perdidas para no duplicar pedidos ni correos.
+No cobra ni reserva inventario. La página de contacto general conserva sus campos
+y su funcionamiento. Los precios finales se confirman al negociar.
+
+En `cart-preview-co`, nombre, email, WhatsApp, empresa, CUIT y provincia se ocultan
+individualmente cuando están guardados en la cuenta o en **Datos para cotizar**.
+La extensión de cuentas agrega ese bloque editable a **Perfil**. No sustituye el
+Editar nativo de nombre/email. El teléfono, empresa y provincia de la dirección
+predeterminada también se aprovechan. Los faltantes siguen visibles; CUIT es
+opcional. El Worker consulta el perfil autenticado y usa esos valores para el
+pedido. Requiere los permisos de cliente y `write_orders`. El formulario de
+contacto general conserva sus campos.
+
+Mientras se completa el envío, `sessionStorage` conserva el identificador y un
+hash del formulario, sin copiar datos personales. Tras confirmar guarda únicamente
+la referencia del pedido. No se vacía automáticamente el carrito. El botón
+anterior de comprobar conexión y su controlador fueron retirados del formulario.
 
 ## Producto con cantidades independientes del stock
 
@@ -63,7 +92,7 @@ Desde la raíz del tema, con las dependencias locales de `apps/quote-service`
 instaladas:
 
 ```powershell
-node --test tests/cart-request.test.cjs tests/product-request-co.test.cjs tests/cart-bag-indicator.test.cjs
+node --test tests/cart-request.test.cjs tests/cart-request-profile.test.cjs tests/quote-submit.test.cjs tests/product-request-co.test.cjs tests/cart-bag-indicator.test.cjs
 shopify theme check
 ```
 
@@ -74,8 +103,13 @@ Para comprobarlo en una vista previa real del tema:
 3. Presionar **Revisar pedido** inmediatamente después de editar la cantidad.
 4. Comprobar cantidades, variantes e importes en la revisión.
 5. Volver al carrito, quitar una línea y revisar nuevamente.
-6. Completar el formulario y comprobar la recepción del detalle por el canal de
-   contacto configurado en Shopify.
+6. Iniciar sesión y pulsar **Cotizar pedido**; comprobar un único pedido en Shopify,
+   asociado al cliente, con cantidades y moneda correctas, pendiente de pago.
+7. Verificar nombre/email/teléfono completos y faltantes en el perfil; comprobar
+   que solo se pidan los faltantes. Verificar la recepción del correo con la
+   datos comerciales editables en Perfil y la notificación nativa del pedido.
+8. Simular una respuesta perdida: consultar/reintentar debe conservar el pedido
+   original. Probar invitados y el ajuste desactivado, sin crear pedidos duplicados.
 
 El navegador debe permitir JavaScript y almacenamiento local. La ficha original
 de producto y el carrito lateral conservan las reglas de inventario de Shopify;

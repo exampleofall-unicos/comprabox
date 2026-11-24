@@ -48,6 +48,9 @@
   }
 
   function render() {
+    const hasConfirmedRequest = !!document.querySelector('[data-quote-submit][data-quote-done="true"]');
+    document.querySelectorAll('[data-quote-review-content]').forEach(node => { node.hidden = data.items.length === 0 && !hasConfirmedRequest; });
+    document.querySelectorAll('[data-quote-empty-review]').forEach(node => { node.hidden = data.items.length > 0 || hasConfirmedRequest; });
     document.dispatchEvent(new CustomEvent('comprabox:cart-change', { detail: { hasItems: data.items.length > 0 } }));
     document.querySelectorAll('cart-items, #main-cart-footer').forEach((node) => {
       node.classList.toggle('is-empty', data.items.length === 0);
@@ -155,7 +158,7 @@
       });
     }
     const details = document.querySelector('[data-cart-request-details]');
-    if (details) details.value = data.items.map((item) => {
+    if (details && details.form?.dataset.quoteDone !== 'true') details.value = data.items.map((item) => {
       const quote = quotes.get(item.key);
       return `${describe(item)} | Cantidad solicitada: ${quantity(item)} | Precio unitario de referencia: ${formatQuote(quote, 'unitPrice')} | Subtotal: ${formatQuote(quote, 'total')}`;
     }).concat(`Total de referencia: ${totalLabel}`, note ? `Notas del pedido: ${note}` : '',
@@ -164,10 +167,10 @@
     if (form) {
       const product = form.elements.namedItem('contact[Producto]');
       const units = form.elements.namedItem('contact[Cantidad]');
-      if (product) product.value = data.items.map(describe).join('; ');
-      if (units) units.value = data.items.reduce((sum, item) => sum + quantity(item), 0);
+      if (product && form.dataset.quoteDone !== 'true') product.value = data.items.map(describe).join('; ');
+      if (units && form.dataset.quoteDone !== 'true') units.value = data.items.reduce((sum, item) => sum + quantity(item), 0);
       const submit = form.querySelector('[type="submit"]');
-      if (submit) submit.disabled = !ready;
+      if (submit) submit.disabled = (!ready && !form.noValidate) || form.dataset.quoteBusy === 'true' || form.dataset.quoteDone === 'true';
     }
     return ready;
   }
@@ -308,11 +311,21 @@
         url.searchParams.set('view', 'preview-co');
         location.assign(url.href);
       }
+    } else if (event.target.matches('[data-quote-submit]') && event.target.noValidate) {
+      // Pending orders are reconciled even if the cart changed in another tab.
+      return;
     } else if (event.target.querySelector('[data-cart-request-details]')) {
       if (!render() || !persist()) event.preventDefault();
     }
   }, true);
 
+  window.compraboxQuoteSelection = () => {
+    if (!data || !render() || !persist()) throw new Error('Revisá los productos y cantidades.');
+    return { lines: data.items.map(item => ({
+      id: String(item.variantId || ''), quantity: quantity(item),
+      properties: [item.properties, item.sellingPlan].filter(Boolean).join(' — '),
+    })), note };
+  };
   const observer = new MutationObserver(() => hydrate());
   const observe = () => observer.observe(document.documentElement, { childList: true, subtree: true });
   observe();

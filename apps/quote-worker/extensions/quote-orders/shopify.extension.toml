@@ -1,0 +1,15 @@
+api_version = "2026-10"
+
+[[extensions]]
+name = "Pedidos de cotización"
+handle = "comprabox-quote-orders"
+uid = "357c0dfc-944c-373e-c06e-a3fc34acff81f34189bc"
+type = "ui_extension"
+
+[[extensions.targeting]]
+module = "./src/Orders.jsx"
+target = "customer-account.order-index.block.render"
+
+[extensions.capabilities]
+api_access = true
+network_access = true

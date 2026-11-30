@@ -1,12 +1,19 @@
 # Carrito con cantidades solicitadas
 
+La modificación del 30/11/2026 reemplaza la creación directa de pedidos por
+borradores nativos en USD. Los archivos están en el tema de desarrollo; la
+activación y límites actuales se describen en [Borradores y presupuestos](draft-quotes.md).
+Las indicaciones siguientes sobre `orderCreate`, `sendReceipt` y conservar el
+carrito corresponden al flujo anterior que todavía usa el tema activo.
+
 La revisión admite crear pedidos pendientes de pago mediante `apps/quote-worker`
 (Cloudflare Workers + D1). El botón **Cotizar pedido** crea el pedido en un solo
 clic, sin checkout ni transacción, y solicita la confirmación nativa de Shopify.
 Requiere sesión de cliente, app proxy configurado y activar **Habilitar pedidos
-de cotización**. El ID existente del ajuste se conserva. Con ese ajuste apagado
-se mantiene el formulario de contacto anterior; activado, los invitados deben
-iniciar sesión para crear un pedido asociado a su cuenta.
+de cotización**. El ID existente del ajuste se conserva y la plantilla del carrito
+lo activa. Con ese ajuste apagado, el carrito informa que no está disponible y
+no envía el formulario de contacto. Los invitados deben iniciar sesión para crear
+un pedido asociado a su cuenta. El formulario de contacto general se conserva.
 Ver `apps/quote-worker/README.md` para despliegue y prueba de aceptación.
 
 El carrito principal conserva las líneas de Shopify y permite indicar cantidades

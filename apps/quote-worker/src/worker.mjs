@@ -1,14 +1,13 @@
+import { InputError, ServiceError, sessionIdentity } from './quote-domain.mjs';
+import { handleDraftRequest, expireQuotes } from './draft-flow.mjs';
+import { accountProfile } from './account-profile.mjs';
+import { accountPage, accountScript, accountStyles } from './account-page.mjs';
+export { InputError, ServiceError } from './quote-domain.mjs';
 const encoder = new TextEncoder();
-export class InputError extends Error {
-  constructor(message, status = 422) { super(message); this.status = status; }
-}
-export class ServiceError extends Error {
-  constructor(code, message) { super(message); this.code = code; }
-}
 const hex = bytes => Array.from(new Uint8Array(bytes), x => x.toString(16).padStart(2, '0')).join('');
 const digest = async value => hex(await crypto.subtle.digest('SHA-256', encoder.encode(JSON.stringify(value))));
 
-export async function authenticate(url, env, now = Date.now()) {
+export async function authenticate(url, env, now = Date.now(), allowGuest = false) {
   const p = url.searchParams;
   for (const key of ['signature', 'shop', 'timestamp', 'logged_in_customer_id']) {
     if (p.getAll(key).length !== 1) throw new InputError('Iniciá sesión para solicitar un presupuesto.', 401);
@@ -20,10 +19,10 @@ export async function authenticate(url, env, now = Date.now()) {
   const message = [...new Set(p.keys())].filter(k => k !== 'signature').map(k => `${k}=${p.getAll(k).join(',')}`).sort().join('');
   const key = await crypto.subtle.importKey('raw', encoder.encode(env.SHOPIFY_API_SECRET), { name: 'HMAC', hash: 'SHA-256' }, false, ['verify']);
   const signature = Uint8Array.from(p.get('signature').match(/../g), x => parseInt(x, 16));
-  if (!await crypto.subtle.verify('HMAC', key, signature, encoder.encode(message)) || !/^[1-9]\d{0,19}$/.test(p.get('logged_in_customer_id'))) {
+  if (!await crypto.subtle.verify('HMAC', key, signature, encoder.encode(message)) || !(/^[1-9]\d{0,19}$/.test(p.get('logged_in_customer_id')) || allowGuest && p.get('logged_in_customer_id') === '')) {
     throw new InputError('Iniciá sesión para solicitar un presupuesto.', 401);
   }
-  return p.get('logged_in_customer_id');
+  return p.get('logged_in_customer_id') || null;
 }
 
 function text(value, max = 1000) {
@@ -45,6 +44,19 @@ export function validate(body) {
 export class Shopify {
   // Workers' native fetch requires its global receiver, not this Shopify instance.
   constructor(env, fetcher = (...args) => globalThis.fetch(...args)) { this.env = env; this.fetch = fetcher; }
+  async authorizeStaff(request) {
+    // Interactive changes must respect the current staff member's permissions.
+    const response = await this.fetch(`https://${this.env.SHOPIFY_SHOP}/admin/oauth/access_token`, {
+      method: 'POST', body: new URLSearchParams({ client_id: this.env.SHOPIFY_CLIENT_ID, client_secret: this.env.SHOPIFY_API_SECRET,
+        grant_type: 'urn:ietf:params:oauth:grant-type:token-exchange', subject_token: request.headers.get('authorization').slice(7),
+        subject_token_type: 'urn:ietf:params:oauth:token-type:id_token', requested_token_type: 'urn:shopify:params:oauth:token-type:online-access-token' }),
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!response.ok) throw new InputError('No pudimos verificar tus permisos de Shopify. Volvé a abrir la acción.', 403);
+    const result = await response.json();
+    if (!result.access_token || !result.associated_user) throw new InputError('Se necesita una sesión de personal autorizada.', 403);
+    this.token = result.access_token;
+  }
   async graphql(query, variables) {
     if (!this.token) {
       if (this.env.SHOPIFY_ADMIN_ACCESS_TOKEN) this.token = this.env.SHOPIFY_ADMIN_ACCESS_TOKEN;
@@ -66,7 +78,7 @@ export class Shopify {
     if (result.errors?.length || !result.data) throw new ServiceError('SHOPIFY_GRAPHQL', 'Shopify rechazó una consulta de la integración. Revisá los permisos y la versión de la API.');
     return result.data;
   }
-  async prepare(payload, customer, reference) {
+  async prepare(payload, customer, reference, options = {}) {
     const metafield = (name, fallback) => {
       const value = this.env[name] || fallback;
       if (!/^[\w-]+\.[\w-]+$/.test(value)) throw new Error('Invalid metafield configuration');
@@ -76,7 +88,7 @@ export class Shopify {
     const result = await this.graphql(`query QuoteProducts($ids:[ID!]!,$customer:ID!,$publication:ID!,$usdNs:String!,$usdKey:String!,$boxNs:String!,$boxKey:String!){
       customer(id:$customer){id firstName lastName defaultEmailAddress{emailAddress} defaultPhoneNumber{phoneNumber} defaultAddress{phone company province}
       quoteProfile:metafield(namespace:"$app",key:"quote_profile"){value}}
-      currentAppInstallation{accessScopes{handle}} shop{currencyCode} nodes(ids:$ids){... on ProductVariant{id title price sku product{title status publishedOnPublication(publicationId:$publication)
+      currentAppInstallation{accessScopes{handle}} shop{currencyCode} nodes(ids:$ids){... on ProductVariant{id title price sku inventoryQuantity product{title status publishedOnPublication(publicationId:$publication)
       base:metafield(namespace:$usdNs,key:$usdKey){value} box:metafield(namespace:$boxNs,key:$boxKey){value}
       quarter:metafield(namespace:"custom",key:"cargo_1_4_bulto"){value} half:metafield(namespace:"custom",key:"cargo_1_2_bulto"){value}}}}}`,
     { ids: payload.lines.map(x => `gid://shopify/ProductVariant/${x.id}`), customer: `gid://shopify/Customer/${customer}`, publication: this.env.SHOPIFY_PUBLICATION_ID, usdNs: usd.namespace, usdKey: usd.key, boxNs: box.namespace, boxKey: box.key });
@@ -90,7 +102,7 @@ export class Shopify {
       name: [profile.firstName, profile.lastName].filter(Boolean).join(' ').trim() || payload.contact.name,
       email: profile.defaultEmailAddress?.emailAddress || payload.contact.email,
       phone: savedField('phone') || profile.defaultPhoneNumber?.phoneNumber || profile.defaultAddress?.phone || payload.contact.phone,
-      company: savedField('company') || profile.defaultAddress?.company || payload.contact.company,
+      company: typeof saved.company === 'string' ? savedField('company') : profile.defaultAddress?.company || payload.contact.company,
       cuit: savedField('cuit') || payload.contact.cuit,
       province: savedField('province') || profile.defaultAddress?.province || payload.contact.province };
     if (!contact.name || !contact.phone || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact.email)) throw new InputError('Completá nombre, email y teléfono en tu perfil o en el formulario.');
@@ -105,24 +117,32 @@ export class Shopify {
       return { line, node, base, boxUnits, quarter, half, tiers };
     });
     let rate = null;
-    if (rows.some(x => x.tiers)) {
+    if (options.usd || rows.some(x => x.tiers)) {
       const r = await this.fetch('https://api.bluelytics.com.ar/v2/latest', { signal: AbortSignal.timeout(5000) });
       if (!r.ok) throw new InputError('No pudimos actualizar la cotización. Intentá nuevamente.', 503);
       rate = Number((await r.json()).blue?.value_sell);
       if (!Number.isFinite(rate) || rate <= 0) throw new InputError('Cotización no disponible.', 503);
     }
-    const currencies = new Set(rows.map(x => x.tiers ? 'ARS' : result.shop.currencyCode));
+    const currencies = new Set(rows.map(x => options.usd ? 'USD' : x.tiers ? 'ARS' : result.shop.currencyCode));
     if (currencies.size !== 1) throw new InputError('La selección combina monedas. Contactanos para revisar el presupuesto.');
     const currency = [...currencies][0];
     const summary = { currency, rate, lines: [], total: 0 };
     const lineItems = rows.map(({ line, node, base, boxUnits, quarter, half, tiers }) => {
-      const cents = Math.round((tiers ? (base + (line.quantity >= boxUnits ? 0 : line.quantity >= Math.ceil(boxUnits / 2) ? half : quarter)) * rate : Number(node.price)) * 100);
+      const usdPrice = tiers ? base + (line.quantity >= boxUnits ? 0 : line.quantity >= Math.ceil(boxUnits / 2) ? half : quarter)
+        : result.shop.currencyCode === 'USD' ? Number(node.price) : Number.isFinite(base) ? base : Number(node.price) / rate;
+      const cents = Math.round((options.usd ? usdPrice : tiers ? usdPrice * rate : Number(node.price)) * 100);
       if (!Number.isSafeInteger(cents) || cents < 0 || !Number.isSafeInteger(cents * line.quantity)) throw new InputError('El importe solicitado supera el límite permitido.');
       summary.total += cents * line.quantity;
-      summary.lines.push({ title: `${node.product.title}${node.title === 'Default Title' ? '' : ` — ${node.title}`}`, quantity: line.quantity, unitPrice: cents });
+      summary.lines.push({ ...(options.usd ? { id: line.id } : {}), title: `${node.product.title}${node.title === 'Default Title' ? '' : ` — ${node.title}`}`, quantity: line.quantity, unitPrice: cents });
       return { variantId: node.id, quantity: line.quantity, priceOverride: { amount: (cents / 100).toFixed(2), currencyCode: currency }, customAttributes: line.properties ? [{ key: 'Detalle solicitado', value: line.properties }] : [] };
     });
     if (!Number.isSafeInteger(summary.total)) throw new InputError('El importe solicitado supera el límite permitido.');
+    if (options.usd) {
+      summary.noStock = rows.some(({ node }) => node.inventoryQuantity === 0);
+      summary.totalArs = summary.lines.reduce((total, line) => total + Math.round(line.unitPrice * rate) * line.quantity, 0);
+      summary.capturedAt = new Date().toISOString();
+      if (!Number.isSafeInteger(summary.totalArs)) throw new InputError('El importe solicitado supera el límite permitido.');
+    }
     const attributes = Object.entries(contact).filter(([, value]) => value).map(([key, value]) => ({ key, value }));
     const input = { purchasingEntity: { customerId: `gid://shopify/Customer/${customer}` }, presentmentCurrencyCode: currency,
       lineItems, tags: ['COTIZACION_WEB', reference], acceptAutomaticDiscounts: false, allowDiscountCodesInCheckout: false,
@@ -169,10 +189,48 @@ export class Shopify {
 
 const json = (data, status = 200) => Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
 export function createWorker(factory = env => new Shopify(env)) {
-  return { async fetch(request, env) {
+  return { async scheduled(event, env, context) {
+    context.waitUntil(expireQuotes(env, factory(env)));
+  }, async fetch(request, env) {
     try {
       const url = new URL(request.url);
       if (url.pathname === '/health' && request.method === 'GET') return json({ ok: true });
+      if (/^\/proxy\/account(?:\/|$)/.test(url.pathname)) {
+        const suffix = url.pathname.slice('/proxy/account'.length).replace(/\/$/, '');
+        const page = suffix === '', asset = ['/client.js', '/style.css'].includes(suffix);
+        const customer = await authenticate(url, env, Date.now(), (page || asset) && request.method === 'GET');
+        if ((page || asset) && request.method !== 'GET') throw new InputError('Método no permitido.', 405);
+        if (asset) return new Response(suffix === '/client.js' ? accountScript() : accountStyles, { headers: { 'Content-Type': suffix === '/client.js' ? 'application/javascript; charset=utf-8' : 'text/css; charset=utf-8', 'Cache-Control': 'public,max-age=300' } });
+        if (page) {
+          const prefix = url.searchParams.get('path_prefix') || '/apps/comprabox-quotes';
+          if (!/^\/(?:apps|a|community|tools)\/[a-zA-Z0-9_-]{1,30}$/.test(prefix)) throw new InputError('Ruta de cuenta inválida.', 400);
+          return new Response(accountPage(prefix, customer), { headers: { 'Content-Type': 'application/liquid; charset=utf-8', 'Cache-Control': 'private,no-store' } });
+        }
+        const shopify = factory(env);
+        if (suffix === '/profile') return await accountProfile(request, env, shopify, customer);
+        if (['/quotes', '/quote', '/prepare', '/submit', '/status'].includes(suffix)) {
+          const target = new URL(url); target.pathname = `/api/customer${suffix}`;
+          return await handleDraftRequest(new Request(target, request), env, shopify, { customer });
+        }
+        throw new InputError('Ruta no encontrada.', 404);
+      }
+      if (/^\/(?:proxy\/drafts|api\/(?:customer|admin))\//.test(url.pathname)) {
+        const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Authorization,Content-Type', 'Access-Control-Allow-Methods': 'GET,POST,OPTIONS' };
+        if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+        let response;
+        try {
+          const role = url.pathname.startsWith('/api/admin/') ? 'admin' : 'customer';
+          const identity = url.pathname.startsWith('/proxy/') ? { customer: await authenticate(url, env) } : await sessionIdentity(request, env, role);
+          const shopify = factory(env);
+          if (identity.admin) await shopify.authorizeStaff(request);
+          response = await handleDraftRequest(request, env, shopify, identity);
+        } catch (error) {
+          if (!(error instanceof InputError)) console.error(JSON.stringify({ event: 'draft_request_error', code: error.code || 'UNAVAILABLE' }));
+          response = json({ message: error instanceof InputError || error instanceof ServiceError ? error.message : 'Servicio temporalmente no disponible. Conservá la referencia y consultá el estado.' }, error instanceof InputError ? error.status : 503);
+        }
+        for (const [key, value] of Object.entries(cors)) response.headers.set(key, value);
+        return response;
+      }
       if (!['/proxy/prepare', '/proxy/submit', '/proxy/status', '/proxy/orders', '/proxy/orders/status'].includes(url.pathname)) return json({ message: 'No encontrado.' }, 404);
       if (url.pathname === '/proxy/status' && request.method === 'GET') {
         await authenticate(url, env);

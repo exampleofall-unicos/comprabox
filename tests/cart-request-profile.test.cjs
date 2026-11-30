@@ -52,17 +52,24 @@ test('guests and the general contact page keep visible required contact fields',
   }
 });
 
-test('orders require login while the original contact fallback remains when orders are disabled', async () => {
+test('cart quotes never fall back to contact mail; general contact keeps its native form', async () => {
   const content = readFileSync(resolve(__dirname, '../snippets/contact-quote-content.liquid'), 'utf8')
     .replace(/{% style %}/g, '<style>').replace(/{% endstyle %}/g, '</style>')
     .replace(/{% form 'contact',([^%]+)%}/g, (_, args) => `<form action="/contact" ${args.includes('data-quote-submit') ? 'data-quote-submit' : ''}>`)
     .replace(/{% endform %}/g, '</form>');
-  for (const [customer, enabled, drafts] of [[null, true, false], [{ id: 42 }, false, false], [{ id: 42 }, true, true]]) {
+  for (const [customer, enabled, preview, orders, contacts] of [
+    [null, true, true, false, 0], [null, false, true, false, 0],
+    [{ id: 42 }, false, true, false, 0], [{ id: 42 }, true, true, true, 0],
+    [{ id: 42 }, true, false, false, 1], [null, false, false, false, 1],
+    [null, false, undefined, false, 1],
+  ]) {
     const engine = new Liquid({ root: resolve(__dirname, '../snippets'), extname: '.liquid', globals: { customer } });
-    const dom = new JSDOM(await engine.parseAndRender(content, { cart_preview: true, form: {}, section: { id: 'review', settings: { draft_requests_enabled: enabled } } }));
+    const dom = new JSDOM(await engine.parseAndRender(content, { cart_preview: preview, form: {}, section: { id: 'review', settings: { draft_requests_enabled: enabled } } }));
     try {
-      assert.equal(dom.window.document.querySelectorAll('form[action="/contact"]').length, enabled ? 0 : 1);
-      assert.equal(!!dom.window.document.querySelector('form[data-quote-submit]'), drafts);
+      assert.equal(dom.window.document.querySelectorAll('form[action="/contact"]').length, contacts);
+      assert.equal(!!dom.window.document.querySelector('form[data-quote-submit]'), orders);
+      if (preview && !customer) assert.match(dom.window.document.body.textContent, /Ingresá a tu cuenta|Iniciá sesión/);
+      if (preview && customer && !enabled) assert.match(dom.window.document.body.textContent, /no está disponible/);
     } finally { dom.window.close(); }
   }
 });

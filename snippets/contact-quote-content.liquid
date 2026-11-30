@@ -37,21 +37,27 @@
         <div data-quote-review-content hidden>
       {% endif %}
       {% if cart_preview and customer == nil %}
-        <h2 class="h2">Tu solicitud de presupuesto</h2>
+        <h2 class="h2">Solicitud de presupuesto</h2>
       {% else %}
       {% if section.settings.eyebrow != blank %}<p class="quote-eyebrow">{{ section.settings.eyebrow | escape }}</p>{% endif %}
       {% if section.settings.heading != blank %}<h2 class="{{ section.settings.heading_size }} quote-heading">{{ section.settings.heading }}</h2>{% else %}<h2 class="visually-hidden">{{ 'templates.contact.form.title' | t }}</h2>{% endif %}
       {% if section.settings.description != blank %}<div class="quote-description rte">{{ section.settings.description }}</div>{% endif %}
       {% endif %}
       {% if cart_preview and customer == nil %}
-        <p>Iniciá sesión para cotizar tu pedido y asociarlo a tu cuenta.</p>
-        <a class="button button--primary" href="{{ routes.storefront_login_url }}">Iniciar sesión</a>
+        <p>Ingresá a tu cuenta para cotizar los productos seleccionados y llevar el control de tus pedidos.</p>
+        {%- assign quote_return_to = routes.cart_url | append: '?view=preview-co' -%}
+        {% comment %}Shopify's documented return_to path preserves the quotation after email sign-in.{% endcomment %}
+        {% # theme-check-disable HardcodedRoutes %}
+        <a class="button button--primary" href="/customer_authentication/login?return_to={{ quote_return_to | url_encode }}">Iniciar sesión</a>
+        {% # theme-check-enable HardcodedRoutes %}
       {% endif %}
       {% if cart_preview and customer and section.settings.draft_requests_enabled %}
-        <form id="{{ form_id }}" class="quote-form" data-quote-submit data-quote-customer="{{ customer.id }}" data-quote-endpoint="{{ quote_endpoint }}" action="#" method="post">
+        <form id="{{ form_id }}" class="quote-form" data-quote-submit data-quote-flow="drafts" data-quote-customer="{{ customer.id }}" data-quote-endpoint="{{ quote_endpoint }}" data-quote-home="{{ routes.root_url }}" data-quote-account="{{ quote_endpoint }}/account" action="#" method="post">
           {% render 'contact-quote-form-body', section: section, form: form, form_id: form_id, provinces: provinces, products: products, personalization_options: personalization_options, cart_preview: cart_preview %}
         </form>
-      {% elsif cart_preview == false or section.settings.draft_requests_enabled != true %}
+      {% elsif cart_preview and customer %}
+        <p role="status">La cotización de pedidos no está disponible en este momento. Tu selección se conserva; volvé a intentarlo más tarde.</p>
+      {% elsif cart_preview != true %}
         {% form 'contact', id: form_id, class: 'quote-form' %}
           {% render 'contact-quote-form-body', section: section, form: form, form_id: form_id, provinces: provinces, products: products, personalization_options: personalization_options, cart_preview: cart_preview %}
         {% endform %}

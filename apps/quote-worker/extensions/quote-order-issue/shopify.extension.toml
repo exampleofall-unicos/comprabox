@@ -1,0 +1,15 @@
+api_version = "2026-10"
+
+[[extensions]]
+name = "Enviar presupuesto del pedido"
+handle = "comprabox-quote-order-issue"
+uid = "bee42590-980b-7c2b-c5e5-24fe12a9b425e25e610d"
+type = "ui_extension"
+
+[[extensions.targeting]]
+module = "./src/Issue.jsx"
+target = "admin.order-details.action.render"
+
+[extensions.capabilities]
+api_access = true
+network_access = true

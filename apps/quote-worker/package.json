@@ -4,9 +4,11 @@
   "type": "module",
   "workspaces": ["extensions/*"],
   "scripts": {
+    "build:client": "node scripts/build-account-client.mjs",
+    "pretest": "npm run build:client",
     "test": "node --test test/*.test.mjs",
     "dev": "wrangler dev",
     "deploy": "wrangler deploy"
   },
-  "devDependencies": { "wrangler": "^4.0.0" }
+  "devDependencies": { "esbuild": "0.28.2", "wrangler": "^4.0.0" }
 }

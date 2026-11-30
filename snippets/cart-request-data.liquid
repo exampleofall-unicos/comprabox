@@ -9,6 +9,8 @@
         {
           "key": {{ item.key | json }},
           "variantId": {{ item.variant.id | append: '' | json }},
+          "url": {{ item.product.url | json }},
+          "cartQuantity": {{ item.quantity | json }},
           "editUrl": {{ routes.cart_url | append: '#Quantity-' | append: forloop.index | json }},
           "removeUrl": {{ item.url_to_remove | json }},
           "title": {{ item.product.title | json }},

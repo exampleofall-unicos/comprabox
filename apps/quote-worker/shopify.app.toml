@@ -7,7 +7,7 @@ embedded = false
 automatically_update_urls_on_dev = false
 
 [access_scopes]
-scopes = "read_products,read_publications,read_customers,write_customers,write_orders,write_draft_orders,write_app_proxy,customer_read_customers,customer_write_customers"
+scopes = "read_products,read_publications,read_customers,write_customers,write_orders,write_draft_orders,write_app_proxy,read_payment_terms,write_payment_terms,customer_read_customers,customer_write_customers"
 optional_scopes = []
 use_legacy_install_flow = false
 

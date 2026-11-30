@@ -135,7 +135,7 @@
         count.textContent = `${quantity(item)} unidades`;
         units.append(count);
         const local = item.key.startsWith('product:');
-        const editUrl = local ? productUrl(item)?.href : storeUrl(item.editUrl || '/cart');
+        const editUrl = productUrl(item)?.href || storeUrl(item.editUrl || '/cart');
         if (editUrl) {
           const edit = action('edit', `Editar cantidad de ${item.title}`, editUrl);
           edit.dataset.previewEdit = '';
@@ -321,10 +321,17 @@
 
   window.compraboxQuoteSelection = () => {
     if (!data || !render() || !persist()) throw new Error('Revisá los productos y cantidades.');
+    const totals = new Map();
+    data.items.forEach(item => {
+      const quote = lineQuote(item);
+      totals.set(quote.currency, (totals.get(quote.currency) || 0) + quote.total);
+    });
     return { lines: data.items.map(item => ({
       id: String(item.variantId || ''), quantity: quantity(item),
       properties: [item.properties, item.sellingPlan].filter(Boolean).join(' — '),
-    })), note };
+    })), note, observed: { capturedAt: new Date().toISOString(), totals: Array.from(totals, ([currency, total]) => ({ currency, total })),
+      lines: data.items.map(item => { const quote = lineQuote(item); return { id: String(item.variantId || ''), quantity: quantity(item), unitPrice: quote.unitPrice, currency: quote.currency }; }) },
+      cartSnapshot: data.items.map(item => ({ key: item.key, quantity: quantity(item), cartQuantity: item.cartQuantity || item.quantity })) };
   };
   const observer = new MutationObserver(() => hydrate());
   const observe = () => observer.observe(document.documentElement, { childList: true, subtree: true });

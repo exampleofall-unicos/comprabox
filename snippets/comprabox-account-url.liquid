@@ -1,0 +1,9 @@
+{%- liquid
+  assign panel_path = routes.root_url | append: 'apps/comprabox-quotes/account'
+  if customer
+    echo panel_path
+  else
+    echo '/customer_authentication/login?return_to='
+    echo panel_path | url_encode
+  endif
+-%}

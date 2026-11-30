@@ -1,0 +1,22 @@
+{% comment %}theme-check-disable UndefinedObject{% endcomment %}
+<!doctype html>
+<html lang="es">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{ shop.name | escape }} · Presupuesto</title></head>
+<body style="margin:0;background:#f6f6f6;color:#222;font-family:Arial,sans-serif">
+  <table role="presentation" style="width:100%;padding:24px"><tr><td align="center">
+    <table role="presentation" style="width:100%;max-width:640px;background:#fff;padding:28px;border-radius:12px"><tr><td>
+      <h1 style="font-size:24px">{{ shop.name | escape }}</h1>
+      {% if custom_message != blank %}
+        <div style="font-size:16px;line-height:1.6;white-space:pre-line">{{ custom_message }}</div>
+      {% else %}
+        <h2>Tu presupuesto {{ name | escape }}</h2>
+        <p>Consultá los productos, importes y condiciones de pago desde Pedidos en tu cuenta. Para avanzar con el pago, coordiná con un asesor de Comprabox.</p>
+      {% endif %}
+      <p style="margin-top:28px"><a style="display:inline-block;padding:14px 20px;background:#ff7900;color:#fff;text-decoration:none;border-radius:6px" href="https://comprabox.com.ar/apps/comprabox-quotes/account">Ver mis pedidos</a></p>
+      <p><a href="https://wa.me/5491140294853">Hablar con un asesor</a></p>
+      <p style="font-size:13px;color:#555">El efectivo puede abonarse en pesos o en su equivalente en USD. Para transferencias en USDT, se toma 1 USDT por cada USD del presupuesto. El pago se coordina con Comprabox.</p>
+      <p style="font-size:13px;color:#555">Si tenés una consulta, respondé este correo o escribinos por WhatsApp.</p>
+    </td></tr></table>
+  </td></tr></table>
+</body>
+</html>

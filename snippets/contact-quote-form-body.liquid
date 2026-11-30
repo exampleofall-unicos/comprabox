@@ -16,7 +16,10 @@
           assign profile_phone = customer.phone | default: customer.default_address.phone
           assign quote_profile = customer.metafields['app--451573645313'].quote_profile.value | default: customer.metafields.custom.comprabox_quote_profile.value
           assign profile_phone = quote_profile.phone | default: profile_phone
-          assign profile_company = quote_profile.company | default: customer.default_address.company
+          assign profile_company = customer.default_address.company
+          if quote_profile.company != nil
+            assign profile_company = quote_profile.company
+          endif
           assign profile_cuit = quote_profile.cuit
           assign profile_province = quote_profile.province | default: customer.default_address.province
           assign use_profile = false
@@ -25,10 +28,7 @@
             assign name_value = form.name | default: profile_name
           endif
           assign email_error = form.errors.messages.email
-          assign company_required = true
-          if cart_preview
-            assign company_required = false
-          endif
+          assign company_required = false
         %}
         <div class="quote-fields">
           {% if use_profile and profile_name != blank %}
@@ -58,6 +58,10 @@
           {% render 'contact-quote-field', form_id: form_id, key: 'Cantidad', label: 'Cantidad estimada', placeholder: 'Ej. 50', type: 'number', required: true, icon: 'quantity', value: form.Cantidad, image: section.settings.field_icon_cantidad %}
           {% endif %}
           {% render 'contact-quote-field', form_id: form_id, key: 'Personalizacion', label: '¿Requiere personalización?', placeholder: 'Seleccioná una opción', icon: 'edit', options: personalization_options, value: form.Personalizacion, image: section.settings.field_icon_personalizacion %}
+          {% if cart_preview %}
+            {% assign payment_options = 'Efectivo en pesos|Efectivo en dólar|Transferencia en pesos|Transferencia en USDT' | split: '|' %}
+            {% render 'contact-quote-field', form_id: form_id, key: 'MedioPago', label: 'Medio de pago elegido', placeholder: 'Seleccioná una opción', required: true, options: payment_options, value: form.MedioPago, icon: 'document' %}
+          {% endif %}
           {% if use_profile and customer.email != blank and email_error == blank %}
             <input type="hidden" name="contact[email]" value="{{ customer.email | escape }}">
           {% else %}

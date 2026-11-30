@@ -51,7 +51,7 @@
   }
   document.addEventListener('submit', async event => {
     const form = event.target;
-    if (!form.matches('[data-quote-submit]')) return;
+    if (!form.matches('[data-quote-submit]') || form.dataset.quoteFlow === 'drafts') return;
     event.preventDefault(); event.stopImmediatePropagation();
     if (form.dataset.quoteBusy === 'true' || form.dataset.quoteDone === 'true') return;
     form.dataset.quoteBusy = 'true'; button(form).disabled = true;
@@ -94,6 +94,7 @@
   }, true);
   function initialize(root = document) {
     root.querySelectorAll('[data-quote-submit]').forEach(form => {
+      if (form.dataset.quoteFlow === 'drafts') return;
       try {
         const state = read(form);
         if (state?.phase === 'confirmed') confirmed(form, state);

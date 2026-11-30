@@ -1,6 +1,8 @@
 <script src="{{ 'quote-pricing.js' | asset_url }}" defer="defer"></script>
 <script src="{{ 'cart-request.js' | asset_url }}" defer="defer"></script>
 <script src="{{ 'quote-submit.js' | asset_url }}" defer="defer"></script>
+<script src="{{ 'draft-submit.js' | asset_url }}" defer="defer"></script>
+{% render 'draft-confirmation', section: section %}
 {% render 'cart-request-data' %}
 {% render 'quote-order-confirmation' %}
 {% render 'contact-quote-content', section: section, cart_preview: true %}

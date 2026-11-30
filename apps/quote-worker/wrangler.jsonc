@@ -2,6 +2,7 @@
     "$schema":  "node_modules/wrangler/config-schema.json",
     "name":  "comprabox-cotizaciones",
     "main":  "src/worker.mjs",
+    "build": { "command": "npm run build:client" },
     "compatibility_date":  "2026-11-24",
     "workers_dev":  true,
     "vars":  {
@@ -9,10 +10,14 @@
                  "SHOPIFY_API_VERSION":  "2026-10",
                  "SHOPIFY_PUBLICATION_ID":  "gid://shopify/Publication/311995498808",
                  "QUOTE_ENABLED":  "true",
-                 "ORDER_REQUESTS_ENABLED":  "true",
+                 "ORDER_REQUESTS_ENABLED":  "false",
+                 "QUOTE_COMMERCIAL_ONLY":  "true",
+                 "DRAFT_REQUESTS_ENABLED":  "true",
+                 "QUOTE_EMAILS_READY":  "false",
                  "USD_METAFIELD":  "custom.precio_usd",
                  "BOX_METAFIELD":  "custom.unidades_por_caja"
              },
+    "triggers": { "crons": ["*/5 * * * *"] },
     "d1_databases":  [
                          {
                              "binding":  "DB",

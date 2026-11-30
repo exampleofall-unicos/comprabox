@@ -1,6 +1,87 @@
 # Comprabox: pedidos de cotización y perfil de cliente
 
-Flujo actual: `cart-preview-co` → **Cotizar pedido** → App Proxy firmado → Worker → `orderCreate` → confirmación blanca con check verde. El pedido aparece en **Pedidos**, asociado a la cuenta autenticada, con estado **PENDING** y precios calculados en el servidor. No se abre un checkout ni se crea una transacción. PayPal se habilitará únicamente cuando el propietario lo configure en Shopify.
+## Panel propio de cliente — versión 8
+
+Cuenta pública: `/apps/comprabox-quotes/account`, servida por el App Proxy de
+esta misma app. El Worker contiene página, estilos, JavaScript, edición
+unificada del perfil y consulta de borradores. No depende del editor de cuentas
+nativas. El tema solo enlaza el panel y el carrito envía solicitudes en USD.
+
+El panel permite ver presupuestos, comunicarse por WhatsApp y recotizar. El
+perfil guarda nombres y datos comerciales en Shopify; el cambio de email sigue
+requiriendo su verificación nativa. `0004_account_profile.sql` agrega únicamente
+un bloqueo de guardados simultáneos; la información comercial permanece en
+Shopify. Las mutaciones usan propietario autenticado, prueba CSRF y versión.
+
+Con `QUOTE_COMMERCIAL_ONLY=true`, la acción administrativa publica vigencias y
+cotizaciones en metacampos, sin términos nativos de pago ni conversión a venta.
+`delivery: panel` no envía facturas; `QUOTE_EMAILS_READY=false` mantiene el correo
+desactivado. `ORDER_REQUESTS_ENABLED=false` bloquea nuevas ventas directas y
+conserva las consultas históricas. Seguimiento comercial Finalizado/Cancelado
+detiene la recotización sin registrar pagos. No se modificaron permisos ni plan.
+
+App **comprabox-cotizaciones-8**, Worker
+`b34ee86f-b697-4498-968a-4428f5101fd2`. Tema activo y desarrollo conectados.
+Pruebas actuales: 53 del Worker/panel; las 43 del tema se aprobaron en la
+publicación anterior y el tema no cambió en esta corrección.
+La validación con datos reales requiere superar la contraseña de la tienda e
+iniciar sesión; no se hicieron escrituras ni envíos reales como prueba.
+Consultar [operación y estado](../../docs/draft-quotes.md).
+
+Corrección del panel estático (30/11/2026): el navegador ahora recibe un bundle
+autónomo generado por `npm run build:client`. No se serializan funciones después
+de compilar el Worker: eso perdía el helper `__name` de Wrangler e interrumpía la
+inicialización. Wrangler y `npm test` regeneran el bundle automáticamente; su
+hash versiona la URL para reemplazar el JavaScript anterior en caché. No editar
+`src/generated/account-client.mjs` manualmente. Actualizar reintenta perfil y
+solicitudes. Once pruebas del panel/API también pasaron contra el archivo exacto
+de `wrangler deploy --dry-run`, con datos de Shopify simulados. Para repetirlas:
+
+```powershell
+npx wrangler deploy --dry-run --outdir .wrangler/panel-verified
+$env:ACCOUNT_WORKER_BUNDLE = Join-Path (Get-Location) '.wrangler/panel-verified/worker.js'
+node --test test/account-client.test.mjs test/account.test.mjs
+Remove-Item Env:ACCOUNT_WORKER_BUNDLE
+```
+
+## Versión de borradores — 30/11/2026
+
+El nuevo flujo crea **borradores nativos en USD** mediante `/proxy/drafts/prepare`,
+`submit` y `status`. Usa las mismas reglas escalonadas del carrito y vuelve a
+consultar productos, perfil y dólar blue vendedor antes de crear. Si cambia el
+importe, exige una nueva aceptación. La preferencia de pago es un dato del
+presupuesto; no crea transacciones ni abre checkout. El éxito vacía solamente la
+selección enviada y redirige al inicio en 3 segundos. Un stock exactamente cero
+requiere aceptar la advertencia; un stock positivo no limita las cantidades.
+
+Las extensiones de cuenta y de administración usan tokens emitidos por Shopify;
+las acciones del personal intercambian su ID token por acceso online para
+respetar sus permisos. La base D1 conserva idempotencia y estado de entrega;
+los productos, cantidades, precios, cliente, términos y pago se leen de Shopify.
+El importe ARS emitido se guarda también en `comprabox.budget` del borrador y,
+si existe, del pedido asociado.
+
+La acción **Enviar presupuesto Comprabox** inicia las 24 horas corridas, o usa la
+condición de pago seleccionada. Al vencer no actualiza importes: muestra
+**Pago vencido** y permite **Recotizar**. La recotización lee las últimas
+cantidades del borrador/pedido y los precios vigentes, vuelve a pedir aceptación y
+crea otro borrador. Un pago completo, parcial o una cancelación bloquea esa
+recotización automática. Los avisos se envían con notificaciones nativas de
+Shopify, sin proveedor de correo adicional.
+
+**Activación aún pendiente:** colocar el bloque **Pedidos de cotización** en las
+cuentas, autorizar los permisos nuevos si Shopify lo solicita, configurar ambas
+facturas nativas sin checkout y realizar la prueba real de aceptación. Por eso
+`QUOTE_EMAILS_READY=false` y los archivos nuevos del tema están solo en
+desarrollo. Las columnas USD/ARS de la tabla administrativa quedan pendientes
+por decisión del usuario. Ver [guía de activación](../../docs/draft-quotes.md).
+
+## Referencia del flujo anterior
+
+Flujo anterior, conservado en el tema activo hasta completar la activación:
+`cart-preview-co` → **Cotizar pedido** → App Proxy firmado → Worker → `orderCreate`.
+Los endpoints y tablas anteriores se mantienen para recuperar solicitudes ya
+enviadas; no migran ni convierten automáticamente pedidos existentes.
 
 ## Correo nativo e inventario
 
@@ -24,7 +105,7 @@ En `cart-preview-co`, cada valor guardado se oculta individualmente: nombre, ema
 2. La versión **comprabox-cotizaciones-5** está publicada. Shopify administra la definición del metacampo desde la versión 4; la versión 5 usa el comando nativo de apertura del modal de cuenta. Actualizar/autorizar la instalación en la tienda si Shopify lo solicita. La extensión necesita acceso a los datos protegidos de cliente utilizados.
 3. El bloque **Datos para cotizar** fue agregado y guardado en **Perfil** del editor de **Pago y cuentas de cliente** (perfil `8446673208`). Se verificó su persistencia tras recargar y la apertura de su modal con Empresa, CUIT, Provincia y WhatsApp. No se ingresaron ni guardaron datos de clientes durante esa prueba.
 4. Aplicar la migración aditiva D1 y desplegar el Worker. El flag `ORDER_REQUESTS_ENABLED` controla los pedidos nuevos; activarlo después de verificar los permisos. `QUOTE_ENABLED` es el interruptor general existente.
-5. Subir los archivos del carrito al tema de desarrollo y conservar sus ajustes. El ID existente `draft_requests_enabled` se mantiene por compatibilidad; su etiqueta ahora es **Habilitar pedidos de cotización**. No se publica otro tema automáticamente.
+5. Subir los archivos del carrito al tema elegido y conservar sus ajustes. El ID existente `draft_requests_enabled` se mantiene por compatibilidad; su etiqueta ahora es **Habilitar pedidos de cotización**. Debe estar activo en la plantilla de ese tema, además del interruptor del Worker. Desactivarlo muestra un aviso en el carrito y nunca envía un correo de contacto como alternativa. El contacto general conserva su formulario nativo.
 
 ```powershell
 # Desde apps/quote-worker
@@ -74,3 +155,20 @@ Estado del despliegue del 24/11/2026: app **comprabox-cotizaciones-5** activa; W
 La lectura posterior de esos seis archivos desde Shopify coincidió con el código probado. El chequeo autenticado respondió primero `ordersReady:false`; después de actualizar la instalación, se observó `ORDER_REQUESTS_READY` con HTTP 200 y cliente autenticado. La creación de pedidos quedó autorizada. La comprobación no creó pedidos. Resultado local: 60 pruebas aprobadas, ambas compilaciones correctas y Theme Check sin errores (14 advertencias existentes).
 
 Referencias: [orderCreate](https://shopify.dev/docs/api/admin-graphql/latest/mutations/orderCreate), [opciones de creación](https://shopify.dev/docs/api/admin-graphql/latest/input-objects/OrderCreateOptionsInput), [metacampos en cuentas de cliente](https://shopify.dev/docs/apps/build/customer-accounts/metafields), [ubicación de extensiones del perfil](https://shopify.dev/docs/apps/build/customer-accounts/extension-placement).
+
+### Corrección del tema activo — 25/11/2026
+
+El tema activo **Copia de Respaldo** (`192174981432`) ya tenía los seis archivos
+del cotizador, pero su plantilla `cart.preview-co.json` no incluía
+`draft_requests_enabled`. Su valor predeterminado `false` enviaba el formulario
+nativo de contacto, devolvía al carrito y nunca llamaba a `/orders`. La consulta
+agregada a `quote_orders` no encontró solicitudes registradas.
+
+Se activó ese único ajuste conservando el resto de la plantilla y se modificó
+`contact-quote-content.liquid` para que un carrito deshabilitado muestre un aviso
+en lugar de enviar contacto. Se subieron únicamente esos dos archivos al tema
+activo; su lectura posterior coincidió con los archivos locales. No se cambió
+de tema ni se modificó la app o el Worker. Las 34 pruebas de interfaz pasaron;
+Theme Check terminó sin errores y con las 14 advertencias existentes. Falta
+aceptación con un envío real del cliente para verificar el pedido y su correo;
+esta corrección no creó pedidos ni envió notificaciones de prueba.

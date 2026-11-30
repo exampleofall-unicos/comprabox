@@ -4,12 +4,60 @@ import { readFileSync } from 'node:fs';
 import { createHmac } from 'node:crypto';
 import * as miniflare from 'miniflare';
 
+test('Workers runtime creates one USD draft through signed proxy and D1, even when stock is zero', async () => {
+  let creates = 0;
+  const options = {
+    modules: ['worker.mjs', 'quote-domain.mjs', 'draft-flow.mjs', 'draft-shopify.mjs', 'account-profile.mjs', 'account-page.mjs', 'generated/account-client.mjs', 'profile-fields.mjs'].map(name => ({ type: 'ESModule', path: name, contents: readFileSync(new URL(`../src/${name}`, import.meta.url), 'utf8') })),
+    compatibilityDate: '2026-11-24', d1Databases: ['DB'],
+    bindings: { SHOPIFY_SHOP: 'test.myshopify.com', SHOPIFY_API_SECRET: 'local-test-secret', SHOPIFY_CLIENT_ID: 'local-test-client', QUOTE_ENABLED: 'true', DRAFT_REQUESTS_ENABLED: 'true' },
+    outboundService: async request => {
+      const url = new URL(request.url);
+      if (url.hostname === 'api.bluelytics.com.ar') return Response.json({ blue: { value_sell: 1500 } });
+      assert.equal(url.hostname, 'test.myshopify.com');
+      if (url.pathname === '/admin/oauth/access_token') return Response.json({ access_token: 'local-test-token' });
+      const body = await request.json();
+      if (body.query.includes('QuoteProducts')) return Response.json({ data: {
+        customer: { id: 'gid://shopify/Customer/42', firstName: 'Cliente', defaultEmailAddress: { emailAddress: 'test@example.com' }, defaultPhoneNumber: { phoneNumber: '+5491112345678' } },
+        shop: { currencyCode: 'USD' }, nodes: [{ id: 'gid://shopify/ProductVariant/123', title: 'Default Title', price: '10.00', inventoryQuantity: 0,
+          product: { title: 'Producto', status: 'ACTIVE', publishedOnPublication: true, box: { value: '12' }, quarter: { value: '2' }, half: { value: '1' } } }],
+      } });
+      assert.match(body.query, /CreateQuote\(/); creates++;
+      assert.equal(body.variables.input.purchasingEntity.customerId, 'gid://shopify/Customer/42');
+      assert.equal(body.variables.input.presentmentCurrencyCode, 'USD');
+      assert.equal(body.variables.input.visibleToCustomer, false);
+      assert.equal(body.variables.input.lineItems[0].priceOverride.amount, '12.00');
+      assert.equal(body.variables.input.lineItems[0].quantity, 3);
+      assert.equal(body.variables.input.reserveInventoryUntil, undefined);
+      assert.equal(body.variables.input.transactions, undefined);
+      return Response.json({ data: { draftOrderCreate: { draftOrder: { id: 'gid://shopify/DraftOrder/1', name: '#D1' }, userErrors: [] } } });
+    },
+  };
+  const runtime = new miniflare.Miniflare(miniflare.convertV4MiniflareOptions ? miniflare.convertV4MiniflareOptions(options) : options);
+  try {
+    const database = await runtime.getD1Database('DB');
+    for (const statement of readFileSync(new URL('../migrations/0003_draft_requests.sql', import.meta.url), 'utf8').split(';').filter(x => x.trim())) await database.prepare(statement).run();
+    const send = async (path, body) => {
+      const url = new URL(`https://worker.example/proxy/drafts/${path}`);
+      for (const [key, value] of Object.entries({ shop: 'test.myshopify.com', logged_in_customer_id: '42', timestamp: String(Math.floor(Date.now() / 1000)) })) url.searchParams.set(key, value);
+      url.searchParams.set('signature', createHmac('sha256', 'local-test-secret').update([...url.searchParams].map(([key, value]) => `${key}=${value}`).sort().join('')).digest('hex'));
+      const response = await runtime.dispatchFetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      assert.equal(response.status, 200);
+      return response.json();
+    };
+    const requestId = 'b33f316e-3ffa-4b08-bcbb-d862858e6688';
+    const prepared = await send('prepare', { requestId, lines: [{ id: '123', quantity: 3 }], contact: { paymentMethod: 'Transferencia en USDT' } });
+    assert.equal(prepared.summary.noStock, true); assert.equal(prepared.summary.total, 3600); assert.equal(prepared.summary.totalArs, 5400000);
+    assert.equal(creates, 0);
+    for (let attempt = 0; attempt < 2; attempt++) assert.equal((await send('submit', { requestId, token: prepared.token })).name, '#D1');
+    assert.equal(creates, 1);
+  } finally { await runtime.dispose(); }
+});
+
 test('real Workers runtime authenticates and calls Shopify using native fetch', async () => {
   const calls = [];
   const options = {
-    modules: true,
+    modules: ['worker.mjs', 'quote-domain.mjs', 'draft-flow.mjs', 'draft-shopify.mjs', 'account-profile.mjs', 'account-page.mjs', 'generated/account-client.mjs', 'profile-fields.mjs'].map(name => ({ type: 'ESModule', path: name, contents: readFileSync(new URL(`../src/${name}`, import.meta.url), 'utf8') })),
     compatibilityDate: '2026-11-24',
-    script: readFileSync(new URL('../src/worker.mjs', import.meta.url), 'utf8'),
     bindings: { SHOPIFY_SHOP: 'test.myshopify.com', SHOPIFY_API_SECRET: 'local-test-secret', SHOPIFY_CLIENT_ID: 'local-test-client', QUOTE_ENABLED: 'true' },
     d1Databases: ['DB'],
     outboundService: async request => {
@@ -43,8 +91,7 @@ test('real Workers runtime authenticates and calls Shopify using native fetch', 
 test('real Workers runtime creates one pending order through D1 and requests one native receipt', async () => {
   let creates = 0;
   const options = {
-    modules: true, compatibilityDate: '2026-11-24',
-    script: readFileSync(new URL('../src/worker.mjs', import.meta.url), 'utf8'),
+    modules: ['worker.mjs', 'quote-domain.mjs', 'draft-flow.mjs', 'draft-shopify.mjs', 'account-profile.mjs', 'account-page.mjs', 'generated/account-client.mjs', 'profile-fields.mjs'].map(name => ({ type: 'ESModule', path: name, contents: readFileSync(new URL(`../src/${name}`, import.meta.url), 'utf8') })), compatibilityDate: '2026-11-24',
     bindings: { SHOPIFY_SHOP: 'test.myshopify.com', SHOPIFY_API_SECRET: 'local-test-secret', SHOPIFY_CLIENT_ID: 'local-test-client', QUOTE_ENABLED: 'true', ORDER_REQUESTS_ENABLED: 'true' },
     d1Databases: ['DB'],
     outboundService: async request => {

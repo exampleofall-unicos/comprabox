@@ -1,7 +1,7 @@
 client_id = "0e531ff9459987ffcdba70dc68530b2e"
 name = "comprabox-cotizaciones"
-application_url = "https://comprabox-cotizaciones.facucomprabox.workers.dev/health"
-embedded = false
+application_url = "https://comprabox-cotizaciones.facucomprabox.workers.dev/admin"
+embedded = true
 
 [build]
 automatically_update_urls_on_dev = false

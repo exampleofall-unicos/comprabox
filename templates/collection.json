@@ -77,7 +77,7 @@
             "highlight_color_1": "#f39200",
             "highlight_color_2": "#ffffff",
             "highlight_color_3": "#ffc857",
-            "custom_typography": false,
+            "custom_typography": true,
             "font_size_desktop": 48,
             "font_size_mobile": 32,
             "line_height": 1.1,
@@ -129,6 +129,100 @@
         "stack_images_on_mobile": false,
         "mobile_content_alignment": "center",
         "show_text_below": false
+      }
+    },
+    "newsletter_AMcmTn": {
+      "type": "newsletter",
+      "blocks": {
+        "benefit_aN4qXV": {
+          "type": "benefit",
+          "settings": {
+            "title": "Precios por volumen",
+            "description": "Mejores descuentos",
+            "icon": "truck",
+            "image": "shopify://shop_images/discount_2747fd1f-f632-441a-a511-0d9a78d4cbdc.png",
+            "tint_icon": true,
+            "custom_size": true,
+            "size_desktop": 14,
+            "size_mobile": 14,
+            "description_size": 13
+          }
+        },
+        "benefit_jt3pjn": {
+          "type": "benefit",
+          "settings": {
+            "title": "Stock permanente",
+            "description": "Productos siempre disponibles",
+            "icon": "truck",
+            "image": "shopify://shop_images/product_44cfece8-efb8-4134-aa20-f3f9dcc7446b.png",
+            "tint_icon": true,
+            "custom_size": true,
+            "size_desktop": 14,
+            "size_mobile": 14,
+            "description_size": 13
+          }
+        },
+        "benefit_MwYxdM": {
+          "type": "benefit",
+          "settings": {
+            "title": "Envíos a todo el país",
+            "description": "Rápidos y seguros",
+            "icon": "truck",
+            "image": "shopify://shop_images/fast-delivery_5a47e88f-c3cc-4631-b498-07785e81cf0f.png",
+            "tint_icon": true,
+            "custom_size": true,
+            "size_desktop": 14,
+            "size_mobile": 14,
+            "description_size": 13
+          }
+        },
+        "benefit_94XKG8": {
+          "type": "benefit",
+          "settings": {
+            "title": "Asesoramiento comercial",
+            "description": "Hablá con un asesor",
+            "icon": "tag",
+            "image": "shopify://shop_images/headphones-with-mic_58b87529-b361-4c62-9a26-98a7ff1a94d8.png",
+            "tint_icon": true,
+            "custom_size": true,
+            "size_desktop": 14,
+            "size_mobile": 14,
+            "description_size": 13
+          }
+        }
+      },
+      "block_order": [
+        "benefit_aN4qXV",
+        "benefit_jt3pjn",
+        "benefit_MwYxdM",
+        "benefit_94XKG8"
+      ],
+      "name": "t:sections.newsletter.presets.name",
+      "settings": {
+        "section_button_icon_image_position": "inherit",
+        "section_button_icon_image_text_color": "",
+        "section_button_icon_size": 18,
+        "color_scheme": "",
+        "full_width": true,
+        "padding_top": 20,
+        "padding_bottom": 16,
+        "upper_background": "#ffffff",
+        "upper_text": "#111b22",
+        "muted_text": "#59636b",
+        "lower_background": "#09151b",
+        "lower_text": "#ffffff",
+        "accent_color": "#f39200",
+        "divider_color": "#e5e7eb",
+        "input_background": "#ffffff",
+        "input_text": "#343d45",
+        "upper_overlay": 0,
+        "lower_overlay": 30,
+        "icon_size": 50,
+        "mail_icon_size": 28,
+        "content_width": 1200,
+        "bar_padding": 28,
+        "custom_font": false,
+        "font": "assistant_n4"
       }
     },
     "image_categories_L4mb6V": {
@@ -227,7 +321,7 @@
         "show_arrows": false,
         "background": "#242829",
         "text_color": "#ffffff",
-        "accent_color": "#9dd8d8",
+        "accent_color": "#F39200",
         "icon_color": "#ffffff",
         "hover_color": "#f39200",
         "icon_size": 110,
@@ -248,100 +342,6 @@
         "max_width": 1200,
         "padding_top": 10,
         "padding_bottom": 10
-      }
-    },
-    "newsletter_AMcmTn": {
-      "type": "newsletter",
-      "blocks": {
-        "benefit_aN4qXV": {
-          "type": "benefit",
-          "settings": {
-            "title": "Precios por volumen",
-            "description": "Mejores descuentos",
-            "icon": "truck",
-            "image": "shopify://shop_images/discount_2747fd1f-f632-441a-a511-0d9a78d4cbdc.png",
-            "tint_icon": true,
-            "custom_size": true,
-            "size_desktop": 14,
-            "size_mobile": 14,
-            "description_size": 13
-          }
-        },
-        "benefit_jt3pjn": {
-          "type": "benefit",
-          "settings": {
-            "title": "Stock permanente",
-            "description": "Productos siempre disponibles",
-            "icon": "truck",
-            "image": "shopify://shop_images/product_44cfece8-efb8-4134-aa20-f3f9dcc7446b.png",
-            "tint_icon": true,
-            "custom_size": true,
-            "size_desktop": 14,
-            "size_mobile": 14,
-            "description_size": 13
-          }
-        },
-        "benefit_MwYxdM": {
-          "type": "benefit",
-          "settings": {
-            "title": "Envíos a todo el país",
-            "description": "Rápidos y seguros",
-            "icon": "truck",
-            "image": "shopify://shop_images/fast-delivery_5a47e88f-c3cc-4631-b498-07785e81cf0f.png",
-            "tint_icon": true,
-            "custom_size": true,
-            "size_desktop": 14,
-            "size_mobile": 14,
-            "description_size": 13
-          }
-        },
-        "benefit_94XKG8": {
-          "type": "benefit",
-          "settings": {
-            "title": "Asesoramiento comercial",
-            "description": "Hablá con un asesor",
-            "icon": "tag",
-            "image": "shopify://shop_images/headphones-with-mic_58b87529-b361-4c62-9a26-98a7ff1a94d8.png",
-            "tint_icon": true,
-            "custom_size": true,
-            "size_desktop": 14,
-            "size_mobile": 14,
-            "description_size": 13
-          }
-        }
-      },
-      "block_order": [
-        "benefit_aN4qXV",
-        "benefit_jt3pjn",
-        "benefit_MwYxdM",
-        "benefit_94XKG8"
-      ],
-      "name": "t:sections.newsletter.presets.name",
-      "settings": {
-        "section_button_icon_image_position": "inherit",
-        "section_button_icon_image_text_color": "",
-        "section_button_icon_size": 18,
-        "color_scheme": "",
-        "full_width": true,
-        "padding_top": 20,
-        "padding_bottom": 16,
-        "upper_background": "#ffffff",
-        "upper_text": "#111b22",
-        "muted_text": "#59636b",
-        "lower_background": "#09151b",
-        "lower_text": "#ffffff",
-        "accent_color": "#f39200",
-        "divider_color": "#e5e7eb",
-        "input_background": "#ffffff",
-        "input_text": "#343d45",
-        "upper_overlay": 0,
-        "lower_overlay": 30,
-        "icon_size": 50,
-        "mail_icon_size": 28,
-        "content_width": 1200,
-        "bar_padding": 28,
-        "custom_font": false,
-        "font": "assistant_n4"
       }
     },
     "main_collection_product_grid2_MUpwtQ": {

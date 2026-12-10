@@ -1,7 +1,10 @@
-import { InputError, ServiceError, sessionIdentity } from './quote-domain.mjs';
+import { InputError, ServiceError, creationFailure, sessionIdentity } from './quote-domain.mjs';
 import { handleDraftRequest, expireQuotes } from './draft-flow.mjs';
 import { accountProfile } from './account-profile.mjs';
 import { accountPage, accountScript, accountStyles } from './account-page.mjs';
+import { handleManagement } from './management-service.mjs';
+import { managementPage, managementScript, managementStyles } from './management-page.mjs';
+import { managementCart } from './management-cart.mjs';
 export { InputError, ServiceError } from './quote-domain.mjs';
 const encoder = new TextEncoder();
 const hex = bytes => Array.from(new Uint8Array(bytes), x => x.toString(16).padStart(2, '0')).join('');
@@ -56,6 +59,13 @@ export class Shopify {
     const result = await response.json();
     if (!result.access_token || !result.associated_user) throw new InputError('Se necesita una sesión de personal autorizada.', 403);
     this.token = result.access_token;
+    this.staffScopes = new Set(String(result.associated_user_scope || '').split(',').map(scope => scope.trim()).filter(Boolean));
+    this.staffId = String(result.associated_user.id || '');
+  }
+  async createReviewedOrder(input) {
+    if (!this.staffScopes?.has('write_orders')) throw new InputError('Tu sesión de personal necesita permiso para crear pedidos. Volvé a abrir la acción con un usuario autorizado.', 403);
+    // orderCreate requires offline access; the online staff scope is checked first.
+    return new Shopify(this.env, this.fetch).createOrder(input);
   }
   async graphql(query, variables) {
     if (!this.token) {
@@ -170,7 +180,7 @@ export class Shopify {
   async createOrder(input) {
     return (await this.graphql(`mutation CreateQuoteOrder($order:OrderCreateOrderInput!,$options:OrderCreateOptionsInput!){
       orderCreate(order:$order,options:$options){order{id name} userErrors{field message}}}`,
-    { order: input, options: { inventoryBehaviour: 'BYPASS', sendReceipt: true, sendFulfillmentReceipt: false } })).orderCreate;
+    { order: input, options: { inventoryBehaviour: 'BYPASS', sendReceipt: false, sendFulfillmentReceipt: false } })).orderCreate;
   }
   async reconcileOrder(reference, customer) {
     const data = await this.graphql(`query FindQuoteOrder($query:String!){orders(first:2,query:$query){nodes{id name tags customer{id}}}}`, { query: `tag:${reference}` });
@@ -195,18 +205,32 @@ export function createWorker(factory = env => new Shopify(env)) {
     try {
       const url = new URL(request.url);
       if (url.pathname === '/health' && request.method === 'GET') return json({ ok: true });
+      if (['/', '/admin', '/admin/', '/admin/client.js', '/admin/style.css'].includes(url.pathname)) {
+        if(request.method!=='GET')throw new InputError('Método no permitido.',405);
+        const asset=url.pathname.endsWith('client.js')||url.pathname.endsWith('style.css');
+        const policy=`frame-ancestors https://${env.SHOPIFY_SHOP} https://admin.shopify.com; object-src 'none'; base-uri 'self'`;
+        return new Response(asset?(url.pathname.endsWith('client.js')?managementScript():managementStyles):managementPage(env,{admin:true}),{headers:{
+          'Content-Type':asset?(url.pathname.endsWith('client.js')?'application/javascript; charset=utf-8':'text/css; charset=utf-8'):'text/html; charset=utf-8',
+          'Cache-Control':asset?'public,max-age=300':'private,no-store','Content-Security-Policy':policy,'X-Content-Type-Options':'nosniff','Referrer-Policy':'same-origin'}});
+      }
+      if(url.pathname.startsWith('/api/admin/management/')){
+        const identity=await sessionIdentity(request,env,'admin'),shopify=factory(env);
+        await shopify.authorizeStaff(request);
+        return await handleManagement(request,env,shopify,identity,url.pathname.slice('/api/admin/management'.length));
+      }
       if (/^\/proxy\/account(?:\/|$)/.test(url.pathname)) {
         const suffix = url.pathname.slice('/proxy/account'.length).replace(/\/$/, '');
-        const page = suffix === '', asset = ['/client.js', '/style.css'].includes(suffix);
+        const page = suffix === '' || suffix === '/legacy', asset = ['/client.js', '/style.css','/management/client.js','/management/style.css'].includes(suffix);
         const customer = await authenticate(url, env, Date.now(), (page || asset) && request.method === 'GET');
         if ((page || asset) && request.method !== 'GET') throw new InputError('Método no permitido.', 405);
-        if (asset) return new Response(suffix === '/client.js' ? accountScript() : accountStyles, { headers: { 'Content-Type': suffix === '/client.js' ? 'application/javascript; charset=utf-8' : 'text/css; charset=utf-8', 'Cache-Control': 'public,max-age=300' } });
+        if (asset) return new Response(suffix.startsWith('/management/')?(suffix.endsWith('client.js')?managementScript():managementStyles):(suffix === '/client.js' ? accountScript() : accountStyles), { headers: { 'Content-Type': suffix.endsWith('client.js') ? 'application/javascript; charset=utf-8' : 'text/css; charset=utf-8', 'Cache-Control': 'public,max-age=300','X-Content-Type-Options':'nosniff' } });
         if (page) {
           const prefix = url.searchParams.get('path_prefix') || '/apps/comprabox-quotes';
           if (!/^\/(?:apps|a|community|tools)\/[a-zA-Z0-9_-]{1,30}$/.test(prefix)) throw new InputError('Ruta de cuenta inválida.', 400);
-          return new Response(accountPage(prefix, customer), { headers: { 'Content-Type': 'application/liquid; charset=utf-8', 'Cache-Control': 'private,no-store' } });
+          return new Response(env.MANAGEMENT_ENABLED==='true'&&suffix!=='/legacy'?managementPage(env,{prefix,customer}):accountPage(prefix, customer), { headers: { 'Content-Type': 'application/liquid; charset=utf-8', 'Cache-Control': 'private,no-store' } });
         }
         const shopify = factory(env);
+        if(suffix.startsWith('/management/'))return await handleManagement(request,env,shopify,{customer},suffix.slice('/management'.length));
         if (suffix === '/profile') return await accountProfile(request, env, shopify, customer);
         if (['/quotes', '/quote', '/prepare', '/submit', '/status'].includes(suffix)) {
           const target = new URL(url); target.pathname = `/api/customer${suffix}`;
@@ -222,8 +246,12 @@ export function createWorker(factory = env => new Shopify(env)) {
           const role = url.pathname.startsWith('/api/admin/') ? 'admin' : 'customer';
           const identity = url.pathname.startsWith('/proxy/') ? { customer: await authenticate(url, env) } : await sessionIdentity(request, env, role);
           const shopify = factory(env);
+          if(env.MANAGEMENT_ENABLED==='true'&&/^\/proxy\/drafts\/(prepare|submit|status)$/.test(url.pathname)){
+            response=await managementCart(request,env,shopify,identity.customer);
+          } else {
           if (identity.admin) await shopify.authorizeStaff(request);
           response = await handleDraftRequest(request, env, shopify, identity);
+          }
         } catch (error) {
           if (!(error instanceof InputError)) console.error(JSON.stringify({ event: 'draft_request_error', code: error.code || 'UNAVAILABLE' }));
           response = json({ message: error instanceof InputError || error instanceof ServiceError ? error.message : 'Servicio temporalmente no disponible. Conservá la referencia y consultá el estado.' }, error instanceof InputError ? error.status : 503);
@@ -333,6 +361,7 @@ async function handleQuoteOrder(path, body, customer, env, shopify) {
     if (row.state === 'failed') return json({ message: 'La solicitud no pudo crearse. Revisá tus datos e intentá nuevamente.', safeToRetry: true }, 422);
     return pending(row);
   }
+  if (env.QUOTE_ARS_ON_PUBLISH === 'true') return json({ message: 'Actualizá la página y volvé a enviar la cotización. El nuevo proceso crea primero el borrador en USD y espera la revisión de Comprabox para crear el pedido en ARS.', safeToRetry: true }, 409);
   if (env.ORDER_REQUESTS_ENABLED !== 'true') return json({ message: 'La creación de pedidos de cotización todavía no está habilitada.', safeToRetry: true }, 503);
   const payload = validate(body), hash = await digest(payload);
   if (row) {
@@ -368,7 +397,7 @@ async function handleQuoteOrder(path, body, customer, env, shopify) {
     const result = await shopify.createOrder(prepared.input);
     if (result.userErrors?.length && !result.order) {
       await db.prepare("UPDATE quote_orders SET state='failed',input_json=NULL WHERE id=?").bind(row.id).run();
-      return json({ message: 'Shopify no pudo crear el pedido. Contactanos para revisar los datos.', safeToRetry: true }, 422);
+      return json(creationFailure(result.userErrors), 422);
     }
     if (!result.order?.id || !result.order.name) throw new Error('Ambiguous order creation response');
     await db.prepare("UPDATE quote_orders SET state='confirmed',order_id=?,order_name=?,input_json=NULL WHERE id=?").bind(result.order.id, result.order.name, row.id).run();

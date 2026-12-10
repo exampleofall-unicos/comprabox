@@ -1,10 +1,206 @@
+# Comprabox — gestión externa y paneles
+
+## Implementación del 09/12/2026
+
+Publicado el 09/12/2026:
+
+- Shopify: **comprabox-gestion-12**, versión `1288090451969`, activa; [detalle de la versión](https://dev.shopify.com/dashboard/228764215/apps/451573645313/versions/1288090451969).
+- Worker: `d472796b-bae9-4ca1-82c6-8a938b32c1f9`, desplegado en `https://comprabox-cotizaciones.facucomprabox.workers.dev`.
+- Migración `0006_management.sql` aplicada; `MANAGEMENT_ENABLED=true`.
+- Entrada de la app cambiada a `/admin`, con `embedded=true`; los scopes no se ampliaron.
+- Verificación remota: `/health`, `/admin` y `/admin/client.js` devolvieron 200; API administrativa y de cliente sin autenticación devolvieron 401.
+- La entrada desde Shopify llegó al inicio de sesión del navegador, que no tiene una sesión abierta. Falta aceptación con la sesión real del personal y del cliente; no se afirma una validación real del catálogo o de escrituras de negocio.
+- Primer uso: configurar WhatsApp y dólar de respaldo en Ajustes. El respaldo no se inicializó con un valor ficticio.
+
+El administrador incluye Inicio, Operaciones, Clientes, Pagos y Ajustes. La sección independiente Catálogo se retiró por instrucción del usuario; la selección de productos continúa dentro de Nueva solicitud y Cotización rápida. El cliente conserva Inicio, Mis pedidos, Cotización rápida y Mi perfil dentro de Dawn. Se utilizan productos y clientes reales de Shopify; nunca se cargan los ejemplos ni el acceso simulado del prototipo en producción.
+
+### Registro del negocio
+
+- Nuevas solicitudes y presupuestos externos en `management_operations`; importes en centavos y moneda explícita, identificadores de variantes reales, contacto de la solicitud y vínculo de recotización.
+- Publicar fija líneas, importes USD/ARS, tasa, fecha y vencimiento. La vigencia predeterminada es 24 horas corridas. Los términos de recepción se presentan como recepción del presupuesto; la condición de entrega vence al marcar Entregado.
+- Revisar una publicación conserva sus versiones. No se revisan presupuestos ya confirmados o con pagos sin una nueva gestión.
+- Confirmar comercialmente no cobra ni reinicia el vencimiento. El cliente confirma con su identidad y la versión actual.
+- Pagos externos parciales o completos en ARS, USD o USDT. ARS utiliza la tasa del presupuesto; USD y USDT se registran al equivalente 1:1 del prototipo. Solo se registra un cobro que el equipo declara recibido: no se ejecutan transferencias, checkout, facturación fiscal ni mutaciones financieras de Shopify.
+- Preparación, entrega, notas y actores se guardan en servidor. La proyección del cliente excluye notas internas, referencias de pagos, actores administrativos y claves de deduplicación.
+- Cada actualización exige la versión que se leyó y un identificador de acción. Los reintentos no duplican pagos ni solicitudes. Alias persistentes permiten recuperar también solicitudes idénticas enviadas con UUID distintos.
+- La carga de solicitudes es paginada. Los contadores del inicio se consultan sobre todas las operaciones del propietario, no sobre la primera página.
+
+### Catálogo y cambio
+
+Las reglas comerciales están en `../../docs/reglas-comerciales.md`. Se usa el precio nativo de la variante en USD. Los recargos de cuarto y medio bulto se suman al precio según la cantidad y la caja del producto. Las cantidades de variantes de un mismo producto se agrupan para el mínimo de tres y el escalón; confirmar esta agrupación si se desea una política distinta por variante.
+
+Bluelytics se consulta con caché D1 compartida de un minuto. Hasta una hora se muestra como tasa reciente; entre una y dos horas se utiliza la última tasa con aviso; después se usa el respaldo configurable de Ajustes. Sin tasa o respaldo disponible no se envía la solicitud y se conserva la selección. El respaldo arranca sin valor inventado. Los presupuestos publicados conservan su tasa.
+
+### Acceso y compatibilidad
+
+- App Home: `/admin`, App Bridge y token de sesión Shopify; cada API verifica firma, tienda, audiencia y vigencia y obtiene acceso online del personal. Se mantienen los scopes existentes. Modificar operaciones requiere permiso efectivo `write_draft_orders`; editar clientes requiere `write_customers`.
+- Cuenta: `/apps/comprabox-quotes/account`, con App Proxy firmado y cliente autenticado. Mutaciones protegidas con prueba CSRF vinculada a tienda, cliente y vencimiento.
+- Historial nativo: `/apps/comprabox-quotes/account/legacy`. Sus registros no se importan como operaciones nuevas. La compatibilidad de lectura no implica que las acciones nativas anteriores pasen a formar parte de la gestión externa.
+- Carrito actual: `/proxy/drafts/prepare`, `/submit` y `/status` conservan su contrato. Las selecciones nuevas se registran externamente y aparecen en el nuevo panel. Las solicitudes nativas previas se consultan o reconcilian por su referencia; una preparación nativa antigua no se convierte silenciosamente.
+- `MANAGEMENT_ENABLED=true` habilita la nueva cuenta y el adaptador del carrito. Desactivarlo restaura las rutas anteriores sin borrar operaciones externas. Para detener nuevas solicitudes de cualquier flujo, usar el interruptor general `QUOTE_ENABLED=false` y mantener consultas.
+
+### Publicación y recuperación
+
+Desde `apps/quote-worker`:
+
+```powershell
+npm run build:client
+node --test test/*.test.mjs
+shopify app build --config shopify.app.toml
+npx wrangler deploy --dry-run --outdir .wrangler/build-management
+npx wrangler d1 migrations apply comprabox-cotizaciones-db --remote
+npx wrangler deploy --keep-vars
+shopify app deploy --config shopify.app.toml --version comprabox-gestion-12 --allow-updates --no-input
+```
+
+La migración 0006 es aditiva y no modifica tablas nativas anteriores. Antes de publicarla se consultó el bookmark D1 `00000a40-00000000-0000513c-41c62594602ca3b3fe65350aac74b654` y la versión del Worker `0e977e79-5a21-4339-b406-27218e33a74b` para recuperación. No restaurar toda la base como reversión rutinaria: podría eliminar operaciones posteriores. Conservar tablas nuevas y revertir código/flag cuando sea necesario.
+
+La tabla de preparaciones del carrito contiene datos transitorios y requiere retención operativa. No borrar operaciones ni pagos para corregir un incidente: preservar auditoría y definir la conciliación con el propietario. Las copias históricas y el prototipo permanecen sin modificación.
+
+Validación local: 90 pruebas aprobadas; 15 comprobaciones sobre el artefacto de Wrangler. Navegador con Shopify simulado: creación y revisión, publicación y vista del cliente. No se ejecutan cobros ni se envían correos de prueba. La aceptación real de sesiones y la respuesta del catálogo se comprueban por separado.
+
+Referencias técnicas: [App Bridge y token exchange](https://shopify.dev/docs/apps/build/authentication-authorization/implement-token-exchange), [ID Token API](https://shopify.dev/docs/api/app-home/latest/apis/authentication-and-data/id-token-api), [productVariants](https://shopify.dev/docs/api/admin-graphql/latest/queries/productVariants).
+
+## Historial anterior — no usar como especificación de la gestión externa
+
+Las secciones siguientes conservan las versiones previas y sus verificaciones fechadas. Sus referencias a versión activa, pedidos, borradores o despliegues corresponden a esas etapas.
+
 # Comprabox: pedidos de cotización y perfil de cliente
+
+## Versión 11: confirmación comercial sin cobro
+
+En Shopify: Borradores → abrir la solicitud → Más acciones → Enviar presupuesto
+Comprabox → **Confirmar cotización sin cobrar**. Guarda el estado comercial en
+`comprabox.commercial_status` y añade `CBX_CONFIRMADO` al borrador. Si ya hay un
+pedido vinculado también sincroniza su etiqueta. Solo retira las otras etiquetas
+de seguimiento administradas por la app; conserva todas las del comerciante.
+Los estados alternativos usan `CBX_EN_REVISION`, `CBX_FINALIZADO` y
+`CBX_CANCELADO`. Un fallo de etiquetas deja el estado guardado y muestra un aviso
+para reintentar la sincronización.
+
+El panel del cliente muestra “Confirmado comercialmente” y permite filtrar las
+solicitudes cargadas por pendientes o confirmadas. El vencimiento del presupuesto
+y el estado real de pago se mantienen separados. Confirmar no publica un importe
+ni inicia las 24 horas: esa vigencia sigue empezando al publicar el presupuesto.
+La confirmación tampoco completa el borrador, crea pedidos, registra pagos ni
+envía facturas. Sigue en **Borradores**, donde se puede filtrar `CBX_CONFIRMADO`;
+no aparece como nuevo pedido en la tabla nativa de Pedidos mientras Shopify
+mantenga el bloqueo `dormant shop`. El flujo USD/ARS de versión 10 se conserva.
+
+Dawn dirige el acceso del carrito al panel propio y la confirmación del envío
+explica que el pago se coordina por WhatsApp. Se verificaron por descarga y hash
+los tres archivos publicados en los temas activo y de desarrollo.
+
+Prueba real del 30/11/2026 exclusivamente sobre **#D14**, marcado
+`PRUEBA_TECNICA`: metacampo y etiqueta guardados, etiqueta técnica conservada,
+estado confirmado recuperado por la API del panel, moneda USD y sin conversión
+a pedido. La prueba ejecutó el servicio contra Shopify y D1; no simuló una sesión
+interactiva del personal. La vista previa temporal fue detenida y retirada.
+
+App activa: [comprabox-cotizaciones-11](https://dev.shopify.com/dashboard/228764215/apps/451573645313/versions/1273203294209).
+Worker `0e977e79-5a21-4339-b406-27218e33a74b`. Pasaron 81 pruebas del servicio,
+13 del tema y 13 del panel/API contra el artefacto de Wrangler. Theme Check:
+0 errores y 14 advertencias existentes. Las versiones siguientes son históricas.
+
+## Flujo vigente — versión 10: ambos registros al enviar
+
+La última instrucción del usuario reemplaza el momento de creación de la versión
+9. Una solicitud nueva crea el borrador USD y solicita inmediatamente el pedido
+PENDING en ARS, con el mismo cliente, productos y cantidades. El panel conserva
+una sola solicitud con ambas referencias. Publicar posteriormente verifica el
+vínculo y no crea otro pedido. Siguen desactivados checkout, transacciones,
+recibos e inventario. Flag adicional: `QUOTE_ARS_ON_SUBMIT=true`.
+
+El tipo de cambio y la estimación se fijan en la revisión aceptada del envío.
+Se comprueba la identidad firmada y que el borrador nativo coincida antes de
+crear su pedido ARS. Una respuesta incierta se reconcilia sin repetir creación;
+un rechazo definitivo no se reintenta al consultar estado. El personal puede
+revisarlo y reintentar desde la gestión del presupuesto. Las solicitudes
+históricas no se convierten automáticamente al leerlas. La publicación sigue
+iniciando la vigencia comercial; crear el pedido no inicia por sí solo ese plazo.
+
+Prueba real autorizada, etiquetada `PRUEBA_TECNICA`: se creó **#D14 en USD 8,00**
+para una unidad. El pedido equivalente **ARS 13.440,00**, con dólar 1680, fue
+rechazado por Shopify con `Can't create orders for a dormant shop.` No existe ID
+de pedido ARS para esa prueba. Al consultar estado se recuperó #D14 sin duplicar
+ni repetir el rechazo. Se conserva este borrador de prueba; no se cobró ni se
+envió correo. La vista previa temporal fue detenida y su archivo retirado.
+
+Publicación: [comprabox-cotizaciones-10](https://dev.shopify.com/dashboard/228764215/apps/451573645313/versions/1273083199489),
+Worker `71d81abf-a222-45fe-9afd-f74d11377444`. Confirmación del tema activo y de
+desarrollo actualizada en `assets/draft-submit.js`. Pasaron 77 pruebas del servicio,
+7 del envío del tema y 12 del panel/API contra el artefacto de Wrangler.
+La creación del segundo registro sigue limitada por el rechazo real de Shopify;
+no se muestra como creada cuando solo se confirmó el borrador USD.
+
+La sección de versión 9 y las siguientes describen el historial anterior.
+
+## Flujo vigente — versión 9: borrador USD y pedido ARS tras revisión
+
+El cliente envía su solicitud y crea únicamente un borrador nativo en USD.
+Comprabox revisa precios y cantidades en ese borrador. Desde Más acciones →
+Enviar presupuesto Comprabox → Publicar presupuesto, se congela el dólar blue
+y se intenta crear un pedido nativo PENDING en ARS con los valores aprobados.
+El borrador permanece en USD y ambos registros aparecen en una misma tarjeta
+del panel. No se completa el borrador, no se abre checkout y no se cobran pagos.
+
+Flags: `QUOTE_REQUEST_KIND=draft`, `QUOTE_ARS_ON_PUBLISH=true`. La migración
+aditiva `0005_reviewed_orders.sql` guarda el vínculo y los estados de creación.
+Los importes se toman de Shopify después de la revisión, sin sustituirlos por
+precios nuevos del catálogo. El total ARS coincide con el presupuesto publicado;
+los cargos o descuentos globales se representan como ajustes explícitos. Esta
+representación conserva el total, no replica un desglose fiscal de impuestos.
+
+Un rechazo de Shopify conserva el borrador y el presupuesto publicado, con aviso
+al personal. Reintentar no reinicia el vencimiento ni crea otro borrador. Ante
+una respuesta incierta se reconcilia el pedido por su referencia y cliente antes
+de cualquier nueva creación. Si ya existe un pedido ARS y luego se modifica el
+presupuesto, se advierte la diferencia para revisión manual: no se duplica el
+pedido ni se sobrescriben sus precios automáticamente. Los envíos antiguos que
+todavía no crearon pedido no pueden omitir esta revisión; los inciertos siguen
+reconciliándose. Se mantienen permisos de personal antes de usar acceso offline
+para `orderCreate`.
+
+App activa: [comprabox-cotizaciones-9](https://dev.shopify.com/dashboard/228764215/apps/451573645313/versions/1273005211649).
+Worker: `e9594b42-d363-40bc-8d9d-ac651d296763`. Pasaron 72 pruebas del servicio;
+12 comprobaciones del panel/API también se ejecutaron contra el paquete de
+Wrangler. Las cuatro extensiones compilaron y se publicaron. La comprobación con
+datos reales devolvió cuenta HTTP 200, cinco solicitudes visibles, borrador USD
+y preparación del pedido ARS/PENDING, sin crear pedidos ni publicar presupuestos
+reales de prueba. El rechazo `dormant shop` observado antes sigue siendo una
+limitación externa, que la nueva versión informa y no intenta eludir.
+
+Las secciones siguientes conservan el historial de cambios y diagnósticos.
+
+## Bloqueo de producción confirmado — 30/11/2026
+
+Después de que el usuario pagara la factura, se probaron realmente el formato
+anterior de pedidos (ARS) y el actual (USD), ambos con `test:true`, sin recibos
+ni movimientos de inventario. Shopify rechazó ambos con `dormant shop`; no se
+crearon pedidos. La API sigue informando plan **Pause and Build** y permiso
+`write_orders`. No se cambió el plan. La comparación real y sus límites están
+documentados en [pruebas después del pago](../../docs/draft-quotes.md).
+
+Worker actual: `8645e486-ef6e-4531-a167-cf64b0cbb15d`. El rechazo se explica en
+español con código `SHOP_DORMANT` en ambas rutas. Se conserva el carrito y se
+mantienen las mejoras del panel. Pasaron 62 pruebas del servicio y las 11 del
+panel/API contra el paquete final de Wrangler. El generador también evita el
+ciclo de recompilación que ocurría al reescribir archivos idénticos.
+
+La respuesta real de Shopify al enviar una cotización nueva es
+`Can't create orders for a dormant shop.` La app está conectada y el permiso
+efectivo fue verificado (`ordersReady:true`). El flujo anterior de la versión 3
+y el actual usan `orderCreate` con PENDING; volver a publicar la versión de app
+no restaura el código del Worker ni elimina el estado inactivo de la tienda.
+La creación nativa sigue bloqueada por Shopify hasta resolver ese estado/plan.
+No se cambió el plan ni se creó un pedido real de prueba. Detalle y evidencias
+en [diagnóstico confirmado](../../docs/draft-quotes.md).
 
 ## Panel propio de cliente — versión 8
 
 Cuenta pública: `/apps/comprabox-quotes/account`, servida por el App Proxy de
 esta misma app. El Worker contiene página, estilos, JavaScript, edición
-unificada del perfil y consulta de borradores. No depende del editor de cuentas
+unificada del perfil y consulta de pedidos y borradores. No depende del editor de cuentas
 nativas. El tema solo enlaza el panel y el carrito envía solicitudes en USD.
 
 El panel permite ver presupuestos, comunicarse por WhatsApp y recotizar. El
@@ -13,19 +209,29 @@ requiriendo su verificación nativa. `0004_account_profile.sql` agrega únicamen
 un bloqueo de guardados simultáneos; la información comercial permanece en
 Shopify. Las mutaciones usan propietario autenticado, prueba CSRF y versión.
 
+Con `QUOTE_REQUEST_KIND=order`, las nuevas solicitudes crean pedidos nativos en
+USD con `financialStatus: PENDING` mediante `orderCreate`. Se conservan la revisión
+de precios, el aviso de stock cero, la asociación al cliente y la idempotencia.
+No se crean transacciones ni se envían recibos. El pago se coordina externamente.
+`Recotizar` sigue creando un nuevo borrador, con cantidades y precios vigentes.
+Las solicitudes que ya estaban preparadas conservan su tipo original.
+
 Con `QUOTE_COMMERCIAL_ONLY=true`, la acción administrativa publica vigencias y
-cotizaciones en metacampos, sin términos nativos de pago ni conversión a venta.
+cotizaciones en metacampos, sin términos nativos de pago ni operaciones de cobro.
 `delivery: panel` no envía facturas; `QUOTE_EMAILS_READY=false` mantiene el correo
-desactivado. `ORDER_REQUESTS_ENABLED=false` bloquea nuevas ventas directas y
-conserva las consultas históricas. Seguimiento comercial Finalizado/Cancelado
+desactivado. `ORDER_REQUESTS_ENABLED=true` habilita los pedidos pendientes.
+El panel también consulta los pedidos del flujo anterior en `quote_orders` y
+respeta su moneda original. Seguimiento comercial Finalizado/Cancelado
 detiene la recotización sin registrar pagos. No se modificaron permisos ni plan.
 
 App **comprabox-cotizaciones-8**, Worker
-`b34ee86f-b697-4498-968a-4428f5101fd2`. Tema activo y desarrollo conectados.
-Pruebas actuales: 53 del Worker/panel; las 43 del tema se aprobaron en la
-publicación anterior y el tema no cambió en esta corrección.
-La validación con datos reales requiere superar la contraseña de la tienda e
-iniciar sesión; no se hicieron escrituras ni envíos reales como prueba.
+`8645e486-ef6e-4531-a167-cf64b0cbb15d`. Tema activo y desarrollo actualizados
+únicamente en `assets/draft-submit.js`; hash remoto del tema activo verificado.
+Pruebas actuales: 62 del Worker/panel y 44 del tema. Once del panel/API pasaron
+también contra el artefacto exacto de Wrangler. Con sesión real se verificaron
+el perfil, los borradores y los pedidos anteriores #1006/#1007 en ARS. Falta la
+creación de un pedido real con esta versión; no se hicieron escrituras ni envíos
+reales de prueba, y no se da por garantizada la admisión de pedidos por el plan.
 Consultar [operación y estado](../../docs/draft-quotes.md).
 
 Corrección del panel estático (30/11/2026): el navegador ahora recibe un bundle
@@ -34,7 +240,8 @@ de compilar el Worker: eso perdía el helper `__name` de Wrangler e interrumpía
 inicialización. Wrangler y `npm test` regeneran el bundle automáticamente; su
 hash versiona la URL para reemplazar el JavaScript anterior en caché. No editar
 `src/generated/account-client.mjs` manualmente. Actualizar reintenta perfil y
-solicitudes. Once pruebas del panel/API también pasaron contra el archivo exacto
+solicitudes. La navegación activa la vista directamente al pulsar cada enlace.
+Once pruebas del panel/API también pasaron contra el archivo exacto
 de `wrangler deploy --dry-run`, con datos de Shopify simulados. Para repetirlas:
 
 ```powershell
@@ -172,3 +379,29 @@ de tema ni se modificó la app o el Worker. Las 34 pruebas de interfaz pasaron;
 Theme Check terminó sin errores y con las 14 advertencias existentes. Falta
 aceptación con un envío real del cliente para verificar el pedido y su correo;
 esta corrección no creó pedidos ni envió notificaciones de prueba.
+
+## Corrección de permisos del panel — 09/12/2026
+
+El control de lectura de clientes acepta `read_customers` o `write_customers`, ya que Shopify incluye lectura en escritura. Se normalizan espacios al interpretar los scopes online. Se mantienen la sesión online del personal y las restricciones de escritura; no se ampliaron permisos ni se cambió la instalación.
+
+Publicado Worker `ef8d6e6e-b930-4ac4-9fcf-03f0a3daea05`. Pasaron 45 pruebas relacionadas y 7 contra el artefacto de Wrangler. El usuario aportó una captura de sesión real; la comprobación posterior a la corrección queda pendiente de recargar el panel.
+
+## Navegación simplificada — 09/12/2026
+
+Se retiraron Catálogo de ambos paneles y Solicitudes anteriores de la navegación del cliente. La ruta independiente `#/catalogo` ya no abre una sección del panel. La consulta histórica de datos se conserva en servidor, fuera de la navegación. Actualizar se presenta como un botón con icono SVG de refrescar, título y etiqueta accesible en ambos paneles. La carga de productos sigue disponible para preparar solicitudes.
+
+## Ajuste visual a los prototipos — 09/12/2026
+
+Se adaptaron la barra lateral, el buscador, las métricas con iconos, las proporciones, colores y tamaños del administrador. En el cliente se incorporaron pestañas subrayadas, bienvenida mayorista, tarjetas en dos columnas, filtros agrupados y Cotización rápida en lista con resumen lateral. La barra inferior móvil es compacta. Se mantienen las funciones actuales y las secciones retiradas.
+
+Verificación con datos simulados en navegador de escritorio y a 375 px, sin desbordamiento horizontal en Cotización rápida; nueve pruebas de gestión e interacción aprobadas. Los tokens visuales y la referencia aprobada se documentan en `../../docs/diseno.md`.
+
+## Confirmación del carrito con varios productos — 09/12/2026
+
+El carrito quedaba en «La solicitud está en proceso» porque su contrato de éxito exige artifactId y el adaptador externo solo devolvía reference. Se devuelve ahora artifactId con prefijo comprabox:operation, sin fingir un ID nativo Shopify, tanto al enviar como al recuperar estado o un alias deduplicado. También se transmite stockAccepted después de la aceptación explícita del aviso, evitando un ciclo de revisión para productos sin existencias.
+
+Publicado Worker 86f78cbf-941e-4ef9-9ad7-fab5ebdb3a7f y únicamente assets/draft-submit.js en el tema activo 192174981432. Se conservó respaldo previo y se verificó la descarga posterior contra el archivo probado. Diez pruebas de gestión/panel compilado y siete del carrito aprobadas; se agregó envío de tres productos diferentes en una sola solicitud. Las pruebas no crearon operaciones reales. Un envío anterior se recupera con el mismo identificador, sin borrar la selección ni el almacenamiento del navegador.
+
+## Rótulos y hover — 09/12/2026
+
+Aplicado el refinamiento definido en [Diseño](../../docs/diseno.md#refinamiento-de-interacción--09122026). Publicado Worker `d472796b-bae9-4ca1-82c6-8a938b32c1f9`. Tres pruebas de interacción aprobadas sobre el artefacto de Wrangler; JavaScript y CSS publicados comprobados. No hubo cambios de datos ni configuración comercial.

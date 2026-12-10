@@ -15,7 +15,7 @@
         "eyebrow_7XU83N": {
           "type": "eyebrow",
           "settings": {
-            "text": "COMPRA DIRECTA · STOCK PERMANENTE",
+            "text": "<strong>COMPRA DIRECTA · STOCK PERMANENTE</strong>",
             "text_color": "#ffffff",
             "highlight_color_1": "#ff8000",
             "highlight_color_2": "#ffffff",
@@ -35,13 +35,13 @@
         "heading": {
           "type": "heading",
           "settings": {
-            "heading": "Termo, botellas y más para [color1]<strong>tu negocio</strong>[/color1]&nbsp;",
+            "heading": "Termo, botellas y más &nbsp;[br][color1]<strong>para</strong>&nbsp;<strong>tu negocio</strong>[/color1]&nbsp;",
             "heading_size": "h0",
             "text_color": "#ffffff",
             "highlight_color_1": "#f39200",
             "highlight_color_2": "#ffffff",
             "highlight_color_3": "#ffc857",
-            "custom_typography": false,
+            "custom_typography": true,
             "font_size_desktop": 48,
             "font_size_mobile": 32,
             "line_height": 1.1,
@@ -207,7 +207,7 @@
         "show_arrows": false,
         "background": "#242829",
         "text_color": "#ffffff",
-        "accent_color": "#9dd8d8",
+        "accent_color": "#F39200",
         "icon_color": "#ffffff",
         "hover_color": "#f39200",
         "icon_size": 110,
@@ -250,6 +250,7 @@
         "show_view_all": true,
         "view_all_style": "solid",
         "color_scheme": "",
+        "card_layout": "catalog",
         "image_ratio": "adapt",
         "image_shape": "default",
         "show_secondary_image": false,

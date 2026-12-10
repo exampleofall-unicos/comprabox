@@ -41,7 +41,7 @@
             "highlight_color_1": "#f39200",
             "highlight_color_2": "#ffffff",
             "highlight_color_3": "#ffc857",
-            "custom_typography": false,
+            "custom_typography": true,
             "font_size_desktop": 48,
             "font_size_mobile": 32,
             "line_height": 1.1,
@@ -76,16 +76,15 @@
         "buttons_dtEEiF": {
           "type": "buttons",
           "settings": {
-            "button_image_1": "shopify://shop_images/whatsapps.png",
             "button_image_1_position": "inherit",
             "button_image_1_text_color": "#ffffff",
             "button_image_2_position": "inherit",
             "button_image_2_text_color": "",
-            "button_label_1": "Solicitar cotización",
+            "button_label_1": "Ver productos personalizables",
             "button_link_1": "shopify://collections/all",
             "button_style_secondary_1": false,
-            "button_label_2": "Ver productos personalizables",
-            "button_link_2": "shopify://collections/all",
+            "button_label_2": "",
+            "button_link_2": "",
             "button_style_secondary_2": true
           }
         }

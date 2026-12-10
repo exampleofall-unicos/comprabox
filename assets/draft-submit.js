@@ -84,7 +84,7 @@
     if (!native.length) return;
     const root = window.Shopify?.routes?.root || '/';
     const cartResponse = await fetch(`${root}cart.js`, { cache: 'no-store', signal: AbortSignal.timeout(10000) });
-    if (!cartResponse.ok) throw new Error('El borrador se creó. Revisá el carrito antes de enviar otra solicitud.');
+    if (!cartResponse.ok) throw new Error('La solicitud se creó. Revisá el carrito antes de enviar otra solicitud.');
     const cart = await cartResponse.json();
     const updates = {};
     native.forEach(sent => {
@@ -94,7 +94,7 @@
     if (Object.keys(updates).length) {
       const response = await fetch(`${root}cart/update.js`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ updates }), signal: AbortSignal.timeout(10000) });
-      if (!response.ok) throw new Error('El borrador se creó. Revisá el carrito antes de enviar otra solicitud.');
+      if (!response.ok) throw new Error('La solicitud se creó. Revisá el carrito antes de enviar otra solicitud.');
     }
   }
 
@@ -107,10 +107,10 @@
       catch (error) { cleanupError = error.message; }
     }
     const template = document.querySelector('[data-draft-success]');
-    if (!template) { show(form, `Borrador ${state.name} creado. Consultalo en Pedidos.`); return; }
+    if (!template) { show(form, `Solicitud ${state.name} creada. Consultala en Pedidos.`); return; }
     const content = template.content.cloneNode(true);
-    content.querySelector('[data-draft-name]').textContent = `Referencia ${state.name}`;
-    content.querySelector('[data-draft-cleanup]').textContent = cleanupError;
+    content.querySelector('[data-draft-name]').textContent = `Referencia ${state.name}${state.orderName ? ` · Pedido ${state.orderName} en ARS` : ''}`;
+    content.querySelector('[data-draft-cleanup]').textContent = [cleanupError, state.orderWarning].filter(Boolean).join(' ');
     content.querySelector('[data-draft-redirect]').hidden = !state.cleared;
     content.querySelector('[data-draft-account]').href = form.dataset.quoteAccount;
     const home = form.dataset.quoteHome;
@@ -166,10 +166,12 @@
         }
         state.phase = 'submitting';
         write(form, state);
-        result = await api(form, 'submit', { requestId: state.requestId, token: result.token });
+        result = await api(form, 'submit', { requestId: state.requestId, token: result.token, stockAccepted });
       }
-      if (result.state === 'confirmed' && result.draftId && result.name) {
-        state = { requestId: result.requestId, phase: 'confirmed', draftId: result.draftId, name: result.name,
+      const artifactId = result.artifactId || result.orderId || result.draftId;
+      if (result.state === 'confirmed' && artifactId && result.name) {
+        state = { requestId: result.requestId, phase: 'confirmed', artifactId, name: result.name,
+          orderName: result.order?.name || '', orderWarning: result.warning ? result.message : '',
           cartSnapshot: state.cartSnapshot, noteHash: state.noteHash };
         write(form, state);
         await confirmed(form, state);

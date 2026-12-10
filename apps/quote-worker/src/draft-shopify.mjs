@@ -12,7 +12,7 @@ export function userErrors(result) {
 }
 export async function loadDraft(shopify, id, { fullLines = true } = {}) {
   resourceId(id);
-  if (!id.includes('/DraftOrder/')) throw new InputError('Referencia de borrador inválida.');
+  if (id.includes('/Order/')) return loadOrder(shopify, id, { fullLines });
   const data = await shopify.graphql(`query CompraboxDraft($id:ID!,$after:String){draftOrder(id:$id){
     id name status currencyCode presentmentCurrencyCode updatedAt invoiceSentAt visibleToCustomer customAttributes{key value}
     customer{id displayName} totalPriceSet{presentmentMoney{amount currencyCode}}
@@ -52,6 +52,29 @@ export async function loadDraft(shopify, id, { fullLines = true } = {}) {
     paid: draft.order?.fullyPaid === true, partiallyPaid: draft.order?.displayFinancialStatus === 'PARTIALLY_PAID', cancelled: !!draft.order?.cancelledAt,
     artifactId: draft.order?.id || draft.id, reference: draft.order?.name || draft.name };
 }
+async function loadOrder(shopify, id, { fullLines }) {
+  const data = await shopify.graphql(`query CompraboxStandaloneOrder($id:ID!,$after:String){order(id:$id){
+    id name updatedAt currencyCode presentmentCurrencyCode fullyPaid cancelledAt displayFinancialStatus customer{id displayName}
+    customAttributes{key value} currentTotalPriceSet{presentmentMoney{amount currencyCode}} paymentTerms{${termsFields}}
+    lineItems(first:${fullLines ? 100 : 5},after:$after){nodes{${lineFields} currentQuantity} pageInfo{hasNextPage endCursor}}
+    quote:metafield(namespace:"comprabox",key:"budget"){value} commercial:metafield(namespace:"comprabox",key:"commercial_status"){value}
+  }}`, { id, after: null });
+  const order = data.order;
+  if (!order) throw new InputError('El pedido ya no está disponible.', 404);
+  let lines = [...order.lineItems.nodes], page = order.lineItems.pageInfo;
+  while (fullLines && page?.hasNextPage) {
+    const more = await shopify.graphql(`query CompraboxStandaloneOrderLines($id:ID!,$after:String!){order(id:$id){lineItems(first:250,after:$after){nodes{${lineFields} currentQuantity} pageInfo{hasNextPage endCursor}}}}`, { id, after: page.endCursor });
+    if (!more.order) throw new InputError('El pedido cambió. Volvé a consultarlo.', 409);
+    lines.push(...more.order.lineItems.nodes); page = more.order.lineItems.pageInfo;
+  }
+  let commercialState = 'open';
+  try { const state = JSON.parse(order.commercial?.value || '{}').state; if (['open', 'agreed', 'closed', 'cancelled'].includes(state)) commercialState = state; } catch { /* Keep unknown commercial states open. */ }
+  const money = order.currentTotalPriceSet.presentmentMoney;
+  return { ...order, order, commercialState, artifactId: order.id, reference: order.name,
+    total: cents(money.amount), currencyCode: money.currencyCode, terms: order.paymentTerms,
+    lines: lines.filter(line => line.currentQuantity > 0).map(line => ({ ...line, quantity: line.currentQuantity })), hasMoreLines: !fullLines && !!page?.hasNextPage,
+    paid: order.fullyPaid === true, partiallyPaid: order.displayFinancialStatus === 'PARTIALLY_PAID', cancelled: !!order.cancelledAt };
+}
 export async function findDraft(shopify, db, artifact) {
   resourceId(artifact);
   if (artifact.includes('/DraftOrder/')) {
@@ -59,6 +82,8 @@ export async function findDraft(shopify, db, artifact) {
     if (!row) throw new InputError('Este borrador no corresponde a una solicitud de la web de Comprabox.', 404);
     return loadDraft(shopify, artifact);
   }
+  const registered = await db.prepare("SELECT draft_id AS artifact_id FROM draft_requests WHERE draft_id=? AND state='confirmed' UNION ALL SELECT order_id AS artifact_id FROM quote_orders WHERE order_id=? AND state='confirmed' LIMIT 1").bind(artifact, artifact).first();
+  if (registered) return loadDraft(shopify, artifact);
   const data = await shopify.graphql('query CompraboxOrderSource($id:ID!){order(id:$id){id tags}}', { id: artifact });
   const ids = (data.order?.tags || []).filter(tag => /^CBX-[a-f0-9-]{36}$/.test(tag)).map(tag => tag.slice(4));
   for (const id of ids) {
@@ -78,8 +103,7 @@ export async function dollarRate(shopify) {
   return rate;
 }
 export async function saveBudget(shopify, draft, snapshot) {
-  const owners = [draft.id];
-  if (draft.order) owners.push(draft.order.id);
+  const owners = [...new Set([draft.id, ...(draft.order ? [draft.order.id] : [])])];
   userErrors((await shopify.graphql(`mutation CompraboxBudget($metafields:[MetafieldsSetInput!]!){metafieldsSet(metafields:$metafields){metafields{id} userErrors{field message}}}`,
     { metafields: owners.map(ownerId => ({ ownerId, namespace: 'comprabox', key: 'budget', type: 'json', value: JSON.stringify(snapshot) })) })).metafieldsSet);
 }

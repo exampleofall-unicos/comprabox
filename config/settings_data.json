@@ -12,7 +12,7 @@
     "logo": "shopify://shop_images/Marca_Origial_811b006e-ec46-4769-8761-3a5261e493b1.png",
     "logo_width": 200,
     "favicon": "shopify://shop_images/favicon_U.jpg",
-    "type_header_font": "archivo_n6",
+    "type_header_font": "inter_n7",
     "heading_scale": 100,
     "type_body_font": "roboto_n4",
     "body_scale": 100,

@@ -1,0 +1,35 @@
+# Comprabox — operación del tema
+
+Actualización: 2026-12-09. Alcance principal: tema Dawn y documentación. La operación y el despliegue de comprabox-cotizaciones se documentan en [el README del Worker](../apps/quote-worker/README.md).
+
+## Antes de modificar
+
+1. Consultar `AGENTS.md`, [estado actual](estado-actual.md) y el documento especializado.
+2. Revisar `git status --short` y conservar los cambios existentes ajenos a la tarea.
+3. Identificar plantillas, secciones, snippets y assets que utilizan el comportamiento afectado.
+4. Separar configuración local de estado remoto. No asumir el tema activo a partir de identificadores históricos.
+
+## Verificación proporcional al cambio
+
+| Cambio | Comprobación |
+| --- | --- |
+| Solo Markdown | Rutas y enlaces locales, coherencia entre documentos y ausencia de reglas duplicadas. No requiere ejecutar pruebas de la app. |
+| Liquid, schema o plantillas | `shopify theme check` desde la raíz y revisión del editor cuando se disponga del tema remoto. |
+| JavaScript del tema | `node --check <archivo>` y pruebas pertinentes ya existentes en `tests/`. Revisar en navegador los recorridos afectados. |
+| Interfaz | Comprobar tamaños móviles y escritorio, teclado y estados vacíos o de error relacionados con el cambio. |
+| Precios o cantidades | Ejemplos aprobados, límites de tramos y consistencia entre las pantallas afectadas. |
+
+## Publicación y recuperación
+
+- Una tarea documental no autoriza subidas ni cambios en Shopify.
+- Antes de una publicación encargada, identificar tienda y tema por sus datos verificados, respaldar los archivos afectados y conservar ajustes del comerciante.
+- Registrar archivos publicados, fecha, resultado y forma de restaurarlos. No subir configuraciones locales completas sin revisar diferencias remotas.
+- No cambiar plan, checkout, inventario ni integraciones como parte incidental de una tarea del tema.
+- Registrar el estado remoto comprobado en `estado-actual.md`, sin copiar secretos ni información personal.
+
+## Mantenimiento documental
+
+- Actualizar el archivo responsable de cada regla; en los demás, usar enlaces.
+- Registrar decisiones de alcance en `estado-actual.md` con fecha y motivo.
+- Usar PENDIENTE para lo no decidido y OBSERVADA para un hecho del código que todavía no aprobó el negocio.
+- Mantener los antecedentes fuera de la lectura habitual. El archivo histórico no es una lista de instrucciones ejecutables.

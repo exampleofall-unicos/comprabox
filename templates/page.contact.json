@@ -52,7 +52,7 @@
             "highlight_color_1": "#f39200",
             "highlight_color_2": "#ffffff",
             "highlight_color_3": "#ffc857",
-            "custom_typography": false,
+            "custom_typography": true,
             "font_size_desktop": 48,
             "font_size_mobile": 32,
             "line_height": 1.1,

@@ -41,10 +41,35 @@ test('panel has working Orders/Profile navigation, renders stored data safely an
     assert.match(b.$('[data-account-quotes]').textContent, /Pago vencido|5\.400/);
     assert.equal(b.$('img'), null); assert.equal(b.$('[data-account-quotes] a').hostname, 'wa.me');
     assert.equal(b.$('[name="checkout"]'), null);
-    b.w.location.hash = '#perfil'; await tick(); assert.equal(b.$('[data-account-section="perfil"]').hidden, false); assert.equal(b.$('[data-account-section="pedidos"]').hidden, true);
+    b.w.document.addEventListener('click', event => event.preventDefault());
+    b.$('[data-account-tab="perfil"]').click(); await tick();
+    assert.equal(b.w.location.hash, '#perfil'); assert.equal(b.$('[data-account-section="perfil"]').hidden, false); assert.equal(b.$('[data-account-section="pedidos"]').hidden, true);
     b.$('[data-account-edit]').click(); assert.equal(b.$('[data-account-editor]').open, true);
     assert.equal(b.$('input[name="email"]').readOnly, true); assert.equal(b.$('input[name="company"]').required, false);
     assert.equal(b.$('input[name="firstName"]').value, 'Franco');
+    b.$('[data-account-cancel]').click(); b.$('[data-account-tab="pedidos"]').click();
+    assert.equal(b.w.location.hash, '#pedidos'); assert.equal(b.$('[data-account-section="pedidos"]').hidden, false);
+  } finally { b.close(); }
+});
+
+test('a linked ARS order appears in the same USD request card', async () => {
+  const b = browser(async path => path === 'quotes' ? Response.json({ quotes: [{ ...quote, linkedOrder: { state: 'confirmed', name: '#1001', total: 5400000, currency: 'ARS' } }], before: null }) : null);
+  try {
+    await tick(); assert.equal(b.w.document.querySelectorAll('[data-account-quotes] article').length, 1);
+    assert.match(b.$('[data-account-quotes]').textContent, /USD/); assert.match(b.$('[data-account-quotes]').textContent, /Pedido #1001/); assert.match(b.$('[data-account-quotes]').textContent, /ARS/);
+  } finally { b.close(); }
+});
+
+test('commercial confirmation has its own badge and filter without hiding quote expiry or claiming a payment', async () => {
+  const b = browser(async path => path === 'quotes' ? Response.json({ quotes: [{ ...quote, commercialState: 'agreed' }, { ...quote, id: 'gid://shopify/DraftOrder/2', name: '#D2', commercialState: 'open' }], before: null }) : null);
+  try {
+    await tick(); const filter = b.$('[data-account-filter]');
+    filter.value = 'confirmed'; filter.dispatchEvent(new b.w.Event('change'));
+    const cards = [...b.w.document.querySelectorAll('[data-account-quotes] article')];
+    assert.equal(cards[0].hidden, false); assert.equal(cards[1].hidden, true);
+    assert.match(cards[0].textContent, /Confirmado comercialmente/); assert.match(cards[0].textContent, /Pago vencido/); assert.match(cards[0].textContent, /no acredita un pago/);
+    filter.value = 'pending'; filter.dispatchEvent(new b.w.Event('change'));
+    assert.equal(cards[0].hidden, true); assert.equal(cards[1].hidden, false);
   } finally { b.close(); }
 });
 

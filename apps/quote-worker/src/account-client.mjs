@@ -63,25 +63,35 @@ export function accountClient() {
   function productList(lines) { const list = create('ul', undefined, 'cbx-account__products'); (lines || []).forEach(line => list.append(create('li', `${line.quantity} × ${line.title}`))); return list; }
   function renderCard(quote) {
     const card = create('article', undefined, 'cbx-account__card');
+    card.dataset.confirmed = String(quote.commercialState === 'agreed' && !['closed', 'cancelled'].includes(quote.state));
     const header = create('div', undefined, 'cbx-account__bar'); header.append(create('h3', quote.name));
     const labels = { unissued: 'En revisión', issued: 'Presupuesto disponible', expired: 'Pago vencido', reviewing: 'En revisión', closed: 'Seguimiento finalizado', cancelled: 'Cancelado', paid: 'Pago registrado', partially_paid: 'Revisión con asesor', unavailable: 'Solicitud no disponible', issuing: 'Publicando presupuesto', uncertain: 'Verificando publicación', failed: 'Pendiente de revisión' };
-    header.append(create('span', labels[quote.state] || 'En revisión', `cbx-account__badge cbx-account__badge--${quote.state}`)); card.append(header);
-    if (quote.total !== undefined) card.append(create('p', `${money(quote.total, 'USD')} USD`, 'cbx-account__amount'));
+    header.append(create('span', quote.state === 'unissued' && card.dataset.confirmed === 'true' ? 'Pendiente de publicación' : labels[quote.state] || 'En revisión', `cbx-account__badge cbx-account__badge--${quote.state}`)); card.append(header);
+    if (card.dataset.confirmed === 'true') header.append(create('span', 'Confirmado comercialmente', 'cbx-account__badge cbx-account__badge--issued'));
+    if (quote.total !== undefined) card.append(create('p', `${money(quote.total, quote.currency || 'USD')} ${quote.currency || 'USD'}`, 'cbx-account__amount'));
+    if (quote.linkedOrder?.state === 'confirmed') card.append(create('p', `Pedido ${quote.linkedOrder.name}: ${money(quote.linkedOrder.total, 'ARS')} ARS`, 'cbx-account__muted'));
+    if (['rejected', 'creating', 'uncertain', 'ready'].includes(quote.linkedOrder?.state)) card.append(create('p', 'Tu solicitud en USD está registrada. La creación del pedido en ARS está pendiente de verificación por Comprabox.', 'cbx-account__notice'));
     if (quote.snapshot) {
       card.append(create('p', `${quote.state === 'expired' ? 'Cotización vencida' : quote.state === 'reviewing' ? 'Última cotización emitida' : 'Cotización'}: ${money(quote.snapshot.totalArs, 'ARS')} ARS`));
       card.append(create('p', `Dólar blue vendedor: ${quote.snapshot.rate} · ${quote.snapshot.dueAt ? `Vencimiento: ${date(quote.snapshot.dueAt)}` : 'Plazo a coordinar según el envío'}`, 'cbx-account__muted'));
-    } else card.append(create('p', 'Comprabox revisará tu solicitud y publicará el presupuesto.', 'cbx-account__muted'));
+    } else card.append(create('p', quote.commercialState === 'agreed' ? 'Solicitud confirmada por Comprabox. Coordiná los detalles con tu asesor.' : 'Comprabox revisará tu solicitud y publicará el presupuesto.', 'cbx-account__muted'));
     if (quote.paymentMethod) card.append(create('p', `Medio de pago elegido: ${quote.paymentMethod}`, 'cbx-account__muted'));
     if (quote.paymentMethod === 'Transferencia en USDT') card.append(create('p', 'Se toma 1 USDT por cada USD del presupuesto.', 'cbx-account__muted'));
-    if (quote.commercialState === 'agreed') card.append(create('p', 'Acuerdo confirmado por Comprabox.', 'cbx-account__notice'));
+    if (card.dataset.confirmed === 'true') card.append(create('p', 'La confirmación comercial no acredita un pago.', 'cbx-account__notice'));
     const items = productList(quote.lines); card.append(items);
     const actions = create('div', undefined, 'cbx-account__actions');
     if (quote.hasMoreLines) actions.append(button('Ver todos los productos', async () => {
-      const { quote: details } = await api(`quote?id=${encodeURIComponent(quote.id)}`); card.replaceWith(renderCard(details));
+      const { quote: details } = await api(`quote?id=${encodeURIComponent(quote.id)}`); card.replaceWith(renderCard(details)); applyFilter();
     }));
     if (quote.whatsapp) { const link = create('a', 'Hablar con asesor', 'cbx-account__button cbx-account__button--primary'); const url = new URL(quote.whatsapp); if (url.origin === 'https://wa.me') { link.href = url.href; link.target = '_blank'; link.rel = 'noopener noreferrer'; actions.append(link); } }
     if (quote.canRequote) actions.append(button('Recotizar', () => prepareRequote(quote)));
     card.append(actions); return card;
+  }
+  function applyFilter() {
+    const selected = $('[data-account-filter]').value;
+    const cards = [...root.querySelectorAll('[data-account-quotes] article')];
+    cards.forEach(card => { card.hidden = selected === 'confirmed' ? card.dataset.confirmed !== 'true' : selected === 'pending' ? card.dataset.confirmed === 'true' : false; });
+    $('[data-account-filter-empty]').hidden = selected === 'all' || !cards.length || cards.some(card => !card.hidden);
   }
   async function loadQuotes(more = false) {
     if (loading) return; loading = true; $('[data-account-refresh]').disabled = true; $('[data-account-more]').disabled = true;
@@ -92,6 +102,7 @@ export function accountClient() {
       result.quotes.forEach(quote => list.append(renderCard(quote)));
       if (!result.quotes.length && !more) { const empty = create('div', undefined, 'cbx-account__card'); empty.append(create('h3', 'Tu próxima solicitud empieza en el catálogo'), create('p', 'Los presupuestos que solicites aparecerán aquí.')); list.append(empty); }
       before = result.before; $('[data-account-more]').hidden = !before;
+      applyFilter();
     } catch (error) { status(error.message, true); if (list.textContent === 'Cargando tus solicitudes…') list.textContent = 'No pudimos cargar las solicitudes. Usá Actualizar para reintentar.'; }
     finally { loading = false; list.removeAttribute('aria-busy'); $('[data-account-refresh]').disabled = false; $('[data-account-more]').disabled = false; }
   }
@@ -120,7 +131,7 @@ export function accountClient() {
   async function requoteResult(result) {
     if (result.requestId) saveSession(selected, { requestId: result.requestId });
     if (result.state === 'ready') showProposal(result);
-    else if (result.state === 'confirmed') { sessionStorage.removeItem(sessionKey(selected)); if (dialog.open) dialog.close(); status(`Nueva solicitud ${result.name} creada correctamente.`); await loadQuotes(); }
+    else if (result.state === 'confirmed') { sessionStorage.removeItem(sessionKey(selected)); if (dialog.open) dialog.close(); status(result.message || `Nueva solicitud ${result.name} creada correctamente.`, !!result.warning); await loadQuotes(); }
     else status(result.message || 'Estamos verificando la solicitud. Volvé a pulsar Recotizar para consultar su estado.', true);
   }
   $('[data-account-confirm-requote]').addEventListener('click', async event => {
@@ -137,6 +148,13 @@ export function accountClient() {
     loadQuotes();
   });
   $('[data-account-more]').addEventListener('click', () => loadQuotes(true));
+  $('[data-account-filter]').addEventListener('change', applyFilter);
+  root.querySelectorAll('[data-account-tab]').forEach(link => link.addEventListener('click', event => {
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button) return;
+    event.preventDefault();
+    history.replaceState(null, '', `#${link.dataset.accountTab}`);
+    tab();
+  }));
   window.addEventListener('hashchange', tab); tab();
   window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
   loadProfile().catch(error => status(error.message, true)); loadQuotes();

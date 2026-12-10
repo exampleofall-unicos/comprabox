@@ -30,6 +30,21 @@ function fixture(overrides = {}, config = {}) {
     call: (path = 'orders', body = payload, customer = '42') => worker.fetch(new Request(signed(path, customer), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }), { ...env, ...config, DB }) };
 }
 
+test('new legacy submissions cannot skip the merchant review stage', async () => {
+  const f = fixture({}, { QUOTE_ARS_ON_PUBLISH: 'true' });
+  try { const response = await f.call(); assert.equal(response.status, 409); assert.match((await response.json()).message, /revisión de Comprabox/); assert.equal(f.creates(), 0); }
+  finally { f.close(); }
+});
+
+test('legacy creation reports the same dormant shop error without registering a successful order', async () => {
+  const f = fixture({ createOrder: async () => ({ order: null, userErrors: [{ message: "Can't create orders for a dormant shop." }] }) });
+  try {
+    const response = await f.call(); const result = await response.json();
+    assert.equal(response.status, 422); assert.equal(result.code, 'SHOP_DORMANT'); assert.match(result.message, /tienda inactiva/);
+    assert.equal(f.sqlite.prepare('SELECT state FROM quote_orders WHERE id=?').get(id).state, 'failed');
+  } finally { f.close(); }
+});
+
 test('a single request creates an unpaid order, retries return it, and stored contact input is removed', async () => {
   const f = fixture(); try {
     const result = await (await f.call()).json();
@@ -89,7 +104,7 @@ test('invalid contact data and definitive Shopify rejection permit correction wi
   finally { g.close(); }
 });
 
-test('order input preserves tier prices and saved commercial profile; native receipt is requested without payment or inventory changes', async () => {
+test('order input preserves tier prices and profile without emails, payment or inventory changes', async () => {
   const shopify = new Shopify(env, async () => Response.json({ blue: { value_sell: 1500 } }));
   const profile = { company: 'Comprador', cuit: '20-12345678-9', province: 'Buenos Aires', phone: '+5491112345678' };
   shopify.graphql = async () => ({ customer: { id: 'gid://shopify/Customer/42', firstName: 'Cliente', defaultEmailAddress: { emailAddress: 'cliente@example.com' }, quoteProfile: { value: JSON.stringify(profile) } },
@@ -103,7 +118,7 @@ test('order input preserves tier prices and saved commercial profile; native rec
   assert.equal(prepared.input.customAttributes.find(x => x.key === 'company').value, profile.company);
   shopify.graphql = async (query, variables) => {
     assert.match(query, /orderCreate/);
-    assert.deepEqual(variables.options, { inventoryBehaviour: 'BYPASS', sendReceipt: true, sendFulfillmentReceipt: false });
+    assert.deepEqual(variables.options, { inventoryBehaviour: 'BYPASS', sendReceipt: false, sendFulfillmentReceipt: false });
     assert.equal(variables.order.transactions, undefined);
     return { orderCreate: { order: { id: 'gid://shopify/Order/1', name: '#1001' }, userErrors: [] } };
   };

@@ -61,12 +61,21 @@ function Issue() {
     catch (failure) { setError(failure.message); }
     finally { setBusy(false); }
   }
+  async function confirmWithoutPayment() {
+    setBusy(true); setError('');
+    try { const response = await api('commercial-status', { id, state: 'agreed' }); setCommercialState('agreed'); setQuote(value => ({ ...value, commercialState: 'agreed' })); setResult(response); }
+    catch (failure) { setError(failure.message); }
+    finally { setBusy(false); }
+  }
   return <s-admin-action heading="Gestionar presupuesto Comprabox">
     <s-stack gap="base">
       {error && <s-banner tone="critical">{error}</s-banner>}
       {quote && <>
         <s-text>{quote.name}{quote.orderName ? ` · ${quote.orderName}` : ''}</s-text>
         <s-text>Total revisado {(quote.total / 100).toFixed(2)} USD</s-text>
+        <s-button onClick={confirmWithoutPayment} disabled={busy}>Confirmar cotización sin cobrar</s-button>
+        <s-text>Registra una confirmación comercial y etiqueta el borrador en Shopify. No registra pagos ni lo convierte en un pedido nativo.</s-text>
+        {quote.linkedOrder?.name && <s-text>Pedido vinculado en ARS: {quote.linkedOrder.name}</s-text>}
         <s-select label="Condiciones de la cotización" value={terms} disabled={busy} onChange={event => setTerms(event.currentTarget.value)}>
           {TERMS.map(([value, label]) => <s-option key={value} value={value}>{label}</s-option>)}
         </s-select>
@@ -77,15 +86,16 @@ function Issue() {
         </s-select>
         {!emailReady && <s-text>Los correos estarán disponibles después de validar sus plantillas. La publicación en el panel ya puede usarse.</s-text>}
         <s-text>Se tomará el dólar blue vendedor vigente al enviar. El presupuesto y su equivalente en pesos quedarán registrados en Shopify.</s-text>
+        <s-text>La solicitud crea el borrador USD y solicita su pedido pendiente en ARS. Al publicar se verifica el vínculo; no se duplica un pedido existente.</s-text>
         <s-select label="Seguimiento comercial" value={commercialState} disabled={busy} onChange={event => setCommercialState(event.currentTarget.value)}>
-          <s-option value="open">En gestión</s-option><s-option value="agreed">Acordado con el cliente</s-option><s-option value="closed">Seguimiento finalizado</s-option><s-option value="cancelled">Cancelado</s-option>
+          <s-option value="open">En gestión</s-option><s-option value="agreed">Confirmado comercialmente</s-option><s-option value="closed">Seguimiento finalizado</s-option><s-option value="cancelled">Cancelado</s-option>
         </s-select>
         <s-button onClick={saveStatus} disabled={busy}>Guardar seguimiento</s-button>
         <s-text>El seguimiento no cobra ni registra pagos y conserva el borrador.</s-text>
       </>}
-      {result && <s-banner tone={result.state === 'pending' ? 'warning' : 'success'}>{result.message || (result.state === 'issued' ? 'Presupuesto publicado correctamente.' : 'El envío se está verificando.')}</s-banner>}
+      {result && <s-banner tone={result.warning || result.state === 'pending' ? 'warning' : 'success'}>{result.message || (result.state === 'issued' ? 'Presupuesto publicado correctamente.' : 'El envío se está verificando.')}</s-banner>}
     </s-stack>
     <s-button slot="secondary-actions" onClick={load} disabled={busy}>Actualizar</s-button>
-    <s-button slot="primary-action" variant="primary" onClick={issue} loading={busy} disabled={busy || !quote || result?.state === 'issued'}>Publicar presupuesto</s-button>
+    <s-button slot="primary-action" variant="primary" onClick={issue} loading={busy} disabled={busy || !quote || (result?.state === 'issued' && (!result.order || result.order.state === 'confirmed'))}>{result?.order && result.order.state !== 'confirmed' ? 'Reintentar pedido en ARS' : 'Publicar presupuesto'}</s-button>
   </s-admin-action>;
 }

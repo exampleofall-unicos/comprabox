@@ -1,15 +1,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { createHmac } from 'node:crypto';
 import * as miniflare from 'miniflare';
+const sourceModules=()=>readdirSync(new URL('../src/',import.meta.url),{recursive:true}).filter(name=>name.endsWith('.mjs')).sort((a,b)=>a==='worker.mjs'?-1:b==='worker.mjs'?1:a.localeCompare(b)).map(name=>({type:'ESModule',path:name.replaceAll('\\','/'),contents:readFileSync(new URL(`../src/${name.replaceAll('\\','/')}`,import.meta.url),'utf8')}));
 
-test('Workers runtime creates one USD draft through signed proxy and D1, even when stock is zero', async () => {
+for (const kind of ['draft', 'order']) {
+test(`Workers runtime creates one USD ${kind} through signed proxy and D1, even when stock is zero`, async () => {
   let creates = 0;
   const options = {
-    modules: ['worker.mjs', 'quote-domain.mjs', 'draft-flow.mjs', 'draft-shopify.mjs', 'account-profile.mjs', 'account-page.mjs', 'generated/account-client.mjs', 'profile-fields.mjs'].map(name => ({ type: 'ESModule', path: name, contents: readFileSync(new URL(`../src/${name}`, import.meta.url), 'utf8') })),
+    modules: sourceModules(),
     compatibilityDate: '2026-11-24', d1Databases: ['DB'],
-    bindings: { SHOPIFY_SHOP: 'test.myshopify.com', SHOPIFY_API_SECRET: 'local-test-secret', SHOPIFY_CLIENT_ID: 'local-test-client', QUOTE_ENABLED: 'true', DRAFT_REQUESTS_ENABLED: 'true' },
+    bindings: { SHOPIFY_SHOP: 'test.myshopify.com', SHOPIFY_API_SECRET: 'local-test-secret', SHOPIFY_CLIENT_ID: 'local-test-client', QUOTE_ENABLED: 'true', DRAFT_REQUESTS_ENABLED: 'true', ORDER_REQUESTS_ENABLED: 'true', QUOTE_REQUEST_KIND: kind },
     outboundService: async request => {
       const url = new URL(request.url);
       if (url.hostname === 'api.bluelytics.com.ar') return Response.json({ blue: { value_sell: 1500 } });
@@ -18,9 +20,20 @@ test('Workers runtime creates one USD draft through signed proxy and D1, even wh
       const body = await request.json();
       if (body.query.includes('QuoteProducts')) return Response.json({ data: {
         customer: { id: 'gid://shopify/Customer/42', firstName: 'Cliente', defaultEmailAddress: { emailAddress: 'test@example.com' }, defaultPhoneNumber: { phoneNumber: '+5491112345678' } },
-        shop: { currencyCode: 'USD' }, nodes: [{ id: 'gid://shopify/ProductVariant/123', title: 'Default Title', price: '10.00', inventoryQuantity: 0,
+        currentAppInstallation: { accessScopes: [{ handle: 'write_orders' }] }, shop: { currencyCode: 'USD' }, nodes: [{ id: 'gid://shopify/ProductVariant/123', title: 'Default Title', price: '10.00', inventoryQuantity: 0,
           product: { title: 'Producto', status: 'ACTIVE', publishedOnPublication: true, box: { value: '12' }, quarter: { value: '2' }, half: { value: '1' } } }],
       } });
+      if (kind === 'order') {
+        creates++; assert.match(body.query, /CreateQuoteOrder\(/);
+        const input = body.variables.order;
+        assert.equal(input.customer.toAssociate.id, 'gid://shopify/Customer/42');
+        assert.equal(input.financialStatus, 'PENDING'); assert.equal(input.currency, 'USD');
+        assert.equal(input.transactions, undefined); assert.equal(input.fulfillmentStatus, undefined);
+        assert.equal(input.lineItems[0].quantity, 3); assert.equal(input.lineItems[0].priceSet.presentmentMoney.amount, '12.00');
+        assert.equal(input.metafields[0].key, 'request_estimate');
+        assert.deepEqual(body.variables.options, { inventoryBehaviour: 'BYPASS', sendReceipt: false, sendFulfillmentReceipt: false });
+        return Response.json({ data: { orderCreate: { order: { id: 'gid://shopify/Order/1', name: '#1001' }, userErrors: [] } } });
+      }
       assert.match(body.query, /CreateQuote\(/); creates++;
       assert.equal(body.variables.input.purchasingEntity.customerId, 'gid://shopify/Customer/42');
       assert.equal(body.variables.input.presentmentCurrencyCode, 'USD');
@@ -48,15 +61,16 @@ test('Workers runtime creates one USD draft through signed proxy and D1, even wh
     const prepared = await send('prepare', { requestId, lines: [{ id: '123', quantity: 3 }], contact: { paymentMethod: 'Transferencia en USDT' } });
     assert.equal(prepared.summary.noStock, true); assert.equal(prepared.summary.total, 3600); assert.equal(prepared.summary.totalArs, 5400000);
     assert.equal(creates, 0);
-    for (let attempt = 0; attempt < 2; attempt++) assert.equal((await send('submit', { requestId, token: prepared.token })).name, '#D1');
+    for (let attempt = 0; attempt < 2; attempt++) assert.equal((await send('submit', { requestId, token: prepared.token })).name, kind === 'order' ? '#1001' : '#D1');
     assert.equal(creates, 1);
   } finally { await runtime.dispose(); }
 });
+}
 
 test('real Workers runtime authenticates and calls Shopify using native fetch', async () => {
   const calls = [];
   const options = {
-    modules: ['worker.mjs', 'quote-domain.mjs', 'draft-flow.mjs', 'draft-shopify.mjs', 'account-profile.mjs', 'account-page.mjs', 'generated/account-client.mjs', 'profile-fields.mjs'].map(name => ({ type: 'ESModule', path: name, contents: readFileSync(new URL(`../src/${name}`, import.meta.url), 'utf8') })),
+    modules: sourceModules(),
     compatibilityDate: '2026-11-24',
     bindings: { SHOPIFY_SHOP: 'test.myshopify.com', SHOPIFY_API_SECRET: 'local-test-secret', SHOPIFY_CLIENT_ID: 'local-test-client', QUOTE_ENABLED: 'true' },
     d1Databases: ['DB'],
@@ -88,10 +102,10 @@ test('real Workers runtime authenticates and calls Shopify using native fetch', 
   } finally { await runtime.dispose(); }
 });
 
-test('real Workers runtime creates one pending order through D1 and requests one native receipt', async () => {
+test('real Workers runtime creates one pending order through D1 without sending native receipts', async () => {
   let creates = 0;
   const options = {
-    modules: ['worker.mjs', 'quote-domain.mjs', 'draft-flow.mjs', 'draft-shopify.mjs', 'account-profile.mjs', 'account-page.mjs', 'generated/account-client.mjs', 'profile-fields.mjs'].map(name => ({ type: 'ESModule', path: name, contents: readFileSync(new URL(`../src/${name}`, import.meta.url), 'utf8') })), compatibilityDate: '2026-11-24',
+    modules: sourceModules(), compatibilityDate: '2026-11-24',
     bindings: { SHOPIFY_SHOP: 'test.myshopify.com', SHOPIFY_API_SECRET: 'local-test-secret', SHOPIFY_CLIENT_ID: 'local-test-client', QUOTE_ENABLED: 'true', ORDER_REQUESTS_ENABLED: 'true' },
     d1Databases: ['DB'],
     outboundService: async request => {
@@ -109,7 +123,7 @@ test('real Workers runtime creates one pending order through D1 and requests one
       assert.equal(body.variables.order.transactions, undefined);
       assert.equal(body.variables.order.lineItems[0].quantity, 50000);
       assert.equal(body.variables.order.lineItems[0].priceSet.shopMoney.amount, '123.45');
-      assert.deepEqual(body.variables.options, { inventoryBehaviour: 'BYPASS', sendReceipt: true, sendFulfillmentReceipt: false });
+      assert.deepEqual(body.variables.options, { inventoryBehaviour: 'BYPASS', sendReceipt: false, sendFulfillmentReceipt: false });
       return Response.json({ data: { orderCreate: { order: { id: 'gid://shopify/Order/1001', name: '#1001' }, userErrors: [] } } });
     },
   };

@@ -6,6 +6,27 @@ export class ServiceError extends Error {
 }
 export const PAYMENT_METHODS = ['Efectivo en pesos', 'Efectivo en dólar', 'Transferencia en pesos', 'Transferencia en USDT'];
 export const DAY = 86400000;
+export function creationFailure(errors, kind = 'pedido') {
+  const dormant = errors.some(error => /dormant shop/i.test(error.message || ''));
+  return { state: 'failed', code: dormant ? 'SHOP_DORMANT' : 'SHOPIFY_REJECTED', safeToRetry: true,
+    message: dormant
+      ? 'Shopify mantiene la tienda inactiva y no permite crear pedidos. Tu selección se conserva; contactá a Comprabox para continuar con la cotización.'
+      : `Shopify no pudo crear el ${kind}: ${errors.map(error => error.message).join(' ')}` };
+}
+// Register a native order without collecting, authorizing or recording a payment.
+export function pendingOrderInput(input, summary, contact, reference) {
+  return {
+    customer: { toAssociate: { id: input.purchasingEntity.customerId } },
+    email: contact.email, phone: input.phone || contact.phone,
+    currency: summary.currency, presentmentCurrency: summary.currency,
+    financialStatus: 'PENDING', sourceIdentifier: reference, tags: input.tags,
+    note: `${input.note || 'Solicitud de cotización.'}\nPago a coordinar externamente con Comprabox.`,
+    customAttributes: input.customAttributes, ...(input.metafields ? { metafields: input.metafields } : {}),
+    lineItems: input.lineItems.map(line => ({ variantId: line.variantId, quantity: line.quantity,
+      priceSet: { shopMoney: line.priceOverride, presentmentMoney: line.priceOverride },
+      properties: (line.customAttributes || []).map(({ key, value }) => ({ name: key, value })) })),
+  };
+}
 export const json = (data, status = 200) => Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
 export async function hash(value) {
   const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(value)));

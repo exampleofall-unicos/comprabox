@@ -41,6 +41,27 @@ test('double click creates once, success clears sent selections and schedules ho
   } finally { b.dom.window.close(); }
 });
 
+test('a native pending order receipt clears the sent cart and links the customer panel', async () => {
+  const orderReceipt = { state: 'confirmed', requestId: receipt.requestId, orderId: 'gid://shopify/Order/1001', artifactId: 'gid://shopify/Order/1001', name: '#1001' };
+  const b = browser(async url => Response.json(url.endsWith('/prepare') ? ready : orderReceipt));
+  try {
+    b.submit(); await tick();
+    assert.match(b.w.document.querySelector('[data-draft-name]').textContent, /#1001/);
+    assert.deepEqual(JSON.parse(b.w.localStorage.getItem('comprabox.cart-request.v1:example.com:products')), []);
+    assert.deepEqual(b.delays.filter(delay => delay === 3000), [3000]); assert.equal(b.saved(), null);
+  } finally { b.dom.window.close(); }
+});
+
+test('partial confirmation shows the saved USD draft and ARS failure without claiming both were created', async () => {
+  const b = browser(async url => Response.json(url.endsWith('/prepare') ? ready : { ...receipt, warning: true, order: { state: 'blocked', code: 'SHOP_DORMANT' }, message: 'Borrador #D1 en USD creado. El pedido en ARS quedó pendiente.' }));
+  try {
+    b.submit(); await tick();
+    assert.match(b.w.document.querySelector('[data-draft-name]').textContent, /#D1/);
+    assert.match(b.w.document.querySelector('[data-draft-cleanup]').textContent, /ARS quedó pendiente/);
+    assert.equal(b.w.document.querySelector('[data-draft-name]').textContent.includes('Pedido #'), false);
+  } finally { b.dom.window.close(); }
+});
+
 test('changed prices and exactly-zero stock need acceptance before submitting', async () => {
   const calls = [];
   const b = browser(async url => { calls.push(url); return Response.json(url.endsWith('/prepare') ? { ...ready, summary: { ...ready.summary, changed: true, noStock: true } } : receipt); });

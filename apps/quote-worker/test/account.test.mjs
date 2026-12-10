@@ -11,7 +11,7 @@ const env = { SHOPIFY_SHOP: 'test.myshopify.com', SHOPIFY_API_SECRET: 'local-sec
 const input = { firstName: 'Franco', lastName: 'Vega', company: '', cuit: '', province: 'Buenos Aires', phone: '+5491112345678' };
 function fixture() {
   const sqlite = new DatabaseSync(':memory:');
-  for (const name of ['0003_draft_requests.sql', '0004_account_profile.sql']) sqlite.exec(readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
+  for (const name of ['0002_quote_orders.sql', '0003_draft_requests.sql', '0004_account_profile.sql']) sqlite.exec(readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
   const DB = { prepare(sql) { let values = []; const statement = {
     bind(...args) { values = args; return statement; }, async first() { return sqlite.prepare(sql).get(...values) || null; },
     async all() { return { results: sqlite.prepare(sql).all(...values) }; }, async run() { return { meta: { changes: Number(sqlite.prepare(sql).run(...values).changes) } }; },

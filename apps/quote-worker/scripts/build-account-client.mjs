@@ -29,7 +29,10 @@ const management = (await build({
   bundle: true, write: false, platform: 'browser', format: 'iife',
   target: 'es2022', keepNames: true, legalComments: 'none',
 })).outputFiles[0].text;
-const managementVersion = createHash('sha256').update(management).digest('hex').slice(0, 16);
+// The same version is used by CSS and JS URLs; style-only changes must also
+// refresh the asset URL when the customer reloads the page inside Dawn.
+const managementStyleSource = await readFile(new URL('../src/management-styles.mjs', import.meta.url), 'utf8');
+const managementVersion = createHash('sha256').update(management).update(managementStyleSource).digest('hex').slice(0, 16);
 const managementTarget = new URL('management-client.mjs', directory);
 const managementGenerated = `// Generated; edit src/management-client.mjs.\nexport const managementClientSource = ${JSON.stringify(management)};\nexport const managementClientVersion = ${JSON.stringify(managementVersion)};\n`;
 let previousManagement;

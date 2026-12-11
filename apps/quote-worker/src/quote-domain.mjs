@@ -42,7 +42,7 @@ export function uuid(value) {
   if (!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value || '')) throw new InputError('Identificador inválido.');
   return value;
 }
-export async function bodyOf(request) {
+export async function bodyOf(request,limit=65536) {
   if (!(request.headers.get('content-type') || '').startsWith('application/json')) throw new InputError('Contenido inválido.', 415);
   const reader = request.body?.getReader();
   if (!reader) throw new InputError('Contenido vacío.', 400);
@@ -52,7 +52,7 @@ export async function bodyOf(request) {
     const { done, value } = await reader.read();
     if (done) break;
     size += value.length;
-    if (size > 65536) { await reader.cancel(); throw new InputError('Solicitud demasiado grande.', 413); }
+    if (size > limit) { await reader.cancel(); throw new InputError('Solicitud demasiado grande.', 413); }
     parts.push(value);
   }
   const bytes = new Uint8Array(size);

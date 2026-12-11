@@ -4,7 +4,8 @@
   const allowLocalStyles = defaults.buttonLocalStyles === 'true';
   document.documentElement.dataset.themeButtonMotion = defaults.buttonMotion || 'subtle';
   const selector = '.button, button, [data-button-icon], [data-button-icon-image], [role="button"], .header__icon';
-  const excluded = '.shopify-app-block, .shopify-payment-button, .additional-checkout-buttons, shopify-accelerated-checkout, shopify-accelerated-checkout-cart';
+  // The embedded account app owns its controls, colors and interaction states.
+  const excluded = '.cbx-management, .shopify-app-block, .shopify-payment-button, .additional-checkout-buttons, shopify-accelerated-checkout, shopify-accelerated-checkout-cart';
   const controls = '.quantity__button, .slider-button, .slider-counter__link, .slideshow__autoplay, .order-calculator__stepper-button';
   const templates = {
     default: document.getElementById('ThemeButtonDefaultIcon'),

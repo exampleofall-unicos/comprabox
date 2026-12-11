@@ -1,5 +1,5 @@
 import { InputError, bodyOf, hash, json } from './quote-domain.mjs';
-import { validateProfile } from './profile-fields.mjs';
+import { validateProfile, validateDeliveryAddresses } from './profile-fields.mjs';
 
 const fields = 'id firstName lastName updatedAt defaultEmailAddress{emailAddress} defaultPhoneNumber{phoneNumber} defaultAddress{company province phone} quoteProfile:metafield(namespace:"$app",key:"quote_profile"){id value compareDigest}';
 const signature = async (env, customer, expires) => {
@@ -16,12 +16,14 @@ async function publicProfile(native, env, customer) {
   let saved = {};
   try { saved = JSON.parse(native.quoteProfile?.value || '{}'); } catch { /* Keep the profile editable. */ }
   if (!saved || typeof saved !== 'object' || Array.isArray(saved)) saved = {};
+  let deliveryAddresses = []; try { if (Array.isArray(saved.deliveryAddresses)) deliveryAddresses = validateDeliveryAddresses(saved.deliveryAddresses); } catch {}
   const expires = Date.now() + 15 * 60 * 1000;
   return { customer, firstName: native.firstName || '', lastName: native.lastName || '', email: native.defaultEmailAddress?.emailAddress || '',
     company: typeof saved.company === 'string' ? saved.company : native.defaultAddress?.company || '',
     cuit: typeof saved.cuit === 'string' ? saved.cuit : '',
     province: typeof saved.province === 'string' ? saved.province : native.defaultAddress?.province || '',
     phone: typeof saved.phone === 'string' ? saved.phone : native.defaultPhoneNumber?.phoneNumber || native.defaultAddress?.phone || '',
+    deliveryAddresses,
     version: await hash(native), csrf: `${expires}.${await signature(env, customer, expires)}` };
 }
 export async function accountProfile(request, env, shopify, customer) {
@@ -39,7 +41,7 @@ export async function accountProfile(request, env, shopify, customer) {
   }
   if (!names.firstName) throw new InputError('Ingresá tu nombre.');
   let commercial;
-  try { commercial = validateProfile(body); } catch (error) { throw new InputError(error.message); }
+  try { commercial = validateProfile(body); if (body.deliveryAddresses !== undefined) commercial.deliveryAddresses = validateDeliveryAddresses(body.deliveryAddresses); } catch (error) { throw new InputError(error.message); }
   const token = crypto.randomUUID(), now = Date.now();
   const claim = await env.DB.prepare('INSERT INTO account_profile_locks(customer,token,expires) VALUES(?,?,?) ON CONFLICT(customer) DO UPDATE SET token=excluded.token,expires=excluded.expires WHERE account_profile_locks.expires<=?')
     .bind(customer, token, now + 30000, now).run();
@@ -48,6 +50,10 @@ export async function accountProfile(request, env, shopify, customer) {
     const native = await currentProfile(shopify, customer);
     if (await hash(native) !== body.version) throw new InputError('Tu perfil cambió en otra ventana. Actualizalo antes de guardar.', 409);
     if (body.email !== undefined && body.email !== (native.defaultEmailAddress?.emailAddress || '')) throw new InputError('El cambio de correo se verifica desde tu cuenta de Shopify.');
+    if (body.deliveryAddresses === undefined) {
+      let saved = {}; try { saved = JSON.parse(native.quoteProfile?.value || '{}'); } catch {}
+      if (Array.isArray(saved?.deliveryAddresses)) commercial.deliveryAddresses = saved.deliveryAddresses;
+    }
     // One native mutation saves names and commercial data together; never accepts a customer ID from the form.
     const result = (await shopify.graphql(`mutation CompraboxSaveAccountProfile($input:CustomerInput!){customerUpdate(input:$input){customer{${fields}} userErrors{field message}}}`, {
       input: { id: native.id, ...names, metafields: [{ ...(native.quoteProfile?.id ? { id: native.quoteProfile.id } : {}), namespace: '$app', key: 'quote_profile', type: 'json', value: JSON.stringify(commercial) }] },

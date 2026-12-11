@@ -1,9 +1,10 @@
 import { InputError, json, bodyOf, uuid, hash, cents } from './quote-domain.mjs';
 import { estimate, newOperation, applyCommand, customerView, expired, clean, TERMS, quantity } from './management-domain.mjs';
-import { managementProducts, managementCustomer, managementCustomers } from './management-shopify.mjs';
+import { managementProducts, managementCustomer, managementCustomers, managementCollections } from './management-shopify.mjs';
 import { validateProfile } from './profile-fields.mjs';
 import { accountProfile } from './account-profile.mjs';
 
+import {handleLedger,ledgerState,accountVersion,accountLock,operationWrite,atomic} from './management-ledger-service.mjs';
 const encoder=new TextEncoder();
 const HOUR=3600000;
 const one=(db,sql,...values)=>db.prepare(sql).bind(...values).first();
@@ -77,13 +78,19 @@ export async function handleManagement(request,env,shopify,identity,path) {
     return accountProfile(request,env,shopify,customer);
   }
   if(request.method==='GET'){
+    if(['/account','/payment-reports','/payment-file'].includes(path))return await handleLedger({request,env,identity,path,rate:await managementRate(env,shopify)});
     if(path==='/state'){
       const cursor=Number(url.searchParams.get('before')||Number.MAX_SAFE_INTEGER);
       if(!Number.isSafeInteger(cursor)||cursor<1)throw new InputError('Página inválida.');
-      const rows=await all(env.DB,`SELECT * FROM management_operations WHERE number<? ${admin?'':'AND customer=?'} ORDER BY number DESC LIMIT 51`,cursor,...(admin?[]:[owner]));
+      const filter=admin?'':url.searchParams.get('estado')||'';
+      if(filter&&!['Por revisar','Vigente','Vencida','Confirmada','Cancelada','Finalizada'].includes(filter))throw new InputError('Estado inválido.');
+      const classification=`CASE WHEN json_extract(document,'$.commercial')='cancelled' THEN 'Cancelada' WHEN (json_extract(document,'$.commercial')='closed' OR json_extract(document,'$.stage')='Entregado') THEN 'Finalizada' WHEN json_extract(document,'$.snapshot.due') IS NOT NULL AND json_extract(document,'$.snapshot.due')<=? AND (SELECT COALESCE(SUM(json_extract(value,'$.usd')),0) FROM json_each(json_extract(document,'$.payments')) WHERE json_extract(value,'$.reversedAt') IS NULL)=0 THEN 'Vencida' WHEN json_extract(document,'$.commercial')='agreed' AND (SELECT COALESCE(SUM(json_extract(value,'$.usd')),0) FROM json_each(json_extract(document,'$.payments')) WHERE json_extract(value,'$.reversedAt') IS NULL)>0 THEN 'Confirmada' WHEN json_extract(document,'$.snapshot') IS NOT NULL THEN 'Vigente' ELSE 'Por revisar' END`;
+      const rows=await all(env.DB,`SELECT * FROM management_operations WHERE number<? ${admin?'':'AND customer=?'} ${filter?`AND (${classification})=?`:''} ORDER BY number DESC LIMIT 51`,cursor,...(admin?[]:[owner]),...(filter?[new Date().toISOString(),filter]:[]));
       const records=rows.slice(0,50).map(hydrate).map(projection),settings=await managementSettings(env);
-      const stats=await one(env.DB,`WITH items AS (SELECT json_extract(document,'$.commercial') AS commercial,json_extract(document,'$.snapshot') AS snapshot,json_extract(document,'$.snapshot.due') AS due,(SELECT COALESCE(SUM(json_extract(value,'$.usd')),0) FROM json_each(json_extract(document,'$.payments'))) AS paid FROM management_operations ${admin?'':'WHERE customer=?'}) SELECT COALESCE(SUM(snapshot IS NULL AND commercial='open'),0) AS pending,COALESCE(SUM(snapshot IS NOT NULL AND commercial='open' AND (due IS NULL OR due> ? OR paid>0)),0) AS active,COALESCE(SUM(due IS NOT NULL AND due<= ? AND paid=0 AND commercial NOT IN ('cancelled','closed')),0) AS expired,COALESCE(SUM(commercial='agreed'),0) AS confirmed FROM items`,...(admin?[]:[owner]),new Date().toISOString(),new Date().toISOString());
-      return json({records,stats,nextCursor:rows.length>50?records.at(-1).number:null,settings:admin?settings:{whatsapp:settings.whatsapp},rate:await managementRate(env,shopify),...(!admin?{csrf:await managementCsrf(env,owner)}:{})});
+      const stats=await one(env.DB,`WITH items AS (SELECT json_extract(document,'$.commercial') AS commercial,json_extract(document,'$.stage') AS stage,json_extract(document,'$.snapshot') AS snapshot,json_extract(document,'$.snapshot.due') AS due,(SELECT COALESCE(SUM(json_extract(value,'$.usd')),0) FROM json_each(json_extract(document,'$.payments')) WHERE json_extract(value,'$.reversedAt') IS NULL) AS paid FROM management_operations ${admin?'':'WHERE customer=?'}) SELECT COALESCE(SUM(snapshot IS NULL AND commercial='open'),0) AS pending,COALESCE(SUM(snapshot IS NOT NULL AND commercial IN ('open','agreed') AND paid=0 AND stage!='Entregado' AND (due IS NULL OR due> ?)),0) AS active,COALESCE(SUM(due IS NOT NULL AND due<= ? AND paid=0 AND stage!='Entregado' AND commercial NOT IN ('cancelled','closed')),0) AS expired,COALESCE(SUM(commercial='agreed' AND paid>0 AND stage!='Entregado'),0) AS confirmed FROM items`,...(admin?[]:[owner]),new Date().toISOString(),new Date().toISOString());
+      const counts=admin?[]:await all(env.DB,`WITH items AS (SELECT json_extract(document,'$.commercial') AS commercial,json_extract(document,'$.stage') AS stage,json_extract(document,'$.snapshot') AS snapshot,json_extract(document,'$.snapshot.due') AS due,(SELECT COALESCE(SUM(json_extract(value,'$.usd')),0) FROM json_each(json_extract(document,'$.payments')) WHERE json_extract(value,'$.reversedAt') IS NULL) AS paid FROM management_operations WHERE customer=?) SELECT CASE WHEN commercial='cancelled' THEN 'Cancelada' WHEN commercial='closed' OR stage='Entregado' THEN 'Finalizada' WHEN due IS NOT NULL AND due<=? AND paid=0 THEN 'Vencida' WHEN commercial='agreed' AND paid>0 THEN 'Confirmada' WHEN snapshot IS NOT NULL THEN 'Vigente' ELSE 'Por revisar' END AS status,COUNT(*) AS count FROM items GROUP BY status`,owner,new Date().toISOString());
+      const currentRate=await managementRate(env,shopify);
+      return json({records,stats,serverTime:new Date().toISOString(),...(!admin?{statusCounts:Object.fromEntries(counts.map(r=>[r.status,r.count])),account:await ledgerState(env,owner,currentRate,false)}:{}),nextCursor:rows.length>50?records.at(-1).number:null,settings:admin?settings:{whatsapp:settings.whatsapp},rate:currentRate,...(!admin?{csrf:await managementCsrf(env,owner)}:{})});
     }
     if(path==='/request'){
       const id=uuid(url.searchParams.get('id'));
@@ -92,15 +99,21 @@ export async function handleManagement(request,env,shopify,identity,path) {
       return json({state:'created',record:projection(hydrate(row))});
     }
     if(path==='/record')return json({record:projection(await recordFor(env,url.searchParams.get('id'),identity))});
-    if(path==='/catalog')return json(await managementProducts(shopify,env,{search:url.searchParams.get('q')||'',after:url.searchParams.get('after')||null}));
+    if(path==='/collections')return json(await managementCollections(shopify,env));
+    if(path==='/catalog')return json(await managementProducts(shopify,env,url.searchParams.has('ids')?{ids:url.searchParams.get('ids').split(',')}:{search:url.searchParams.get('q')||'',after:url.searchParams.get('after')||null,collection:url.searchParams.get('collection')||''}));
     if(path==='/clients'&&admin)return json(await managementCustomers(shopify,url.searchParams.get('q')||'',url.searchParams.get('after')||null));
     throw new InputError('Ruta no encontrada.',404);
   }
   if(request.method!=='POST')throw new InputError('Método no permitido.',405);
-  const body=await bodyOf(request);
+  const body=await bodyOf(request,path==='/payment-report'?1500000:65536);
   if(!admin)await verifyCsrf(env,owner,body.csrf);
   if(admin&&!shopify.staffScopes?.has('write_draft_orders'))throw new InputError('Tu usuario necesita permiso de gestión de borradores para modificar operaciones.',403);
   const actor=admin?`Personal Shopify ${shopify.staffId||''}`:`Cliente ${owner}`;
+  if(env.ACCOUNT_WRITES_ENABLED==='false'&&(['/account-payment','/apply-credit','/reverse-payment','/payment-report','/reject-payment'].includes(path)||path==='/command'&&['payment','adjust','charge-paid','stage'].includes(body.action)))throw new InputError('Los registros de cuenta están pausados. Conservá el comprobante y volvé a intentar.',503);
+  if(['/account-payment','/apply-credit','/reverse-payment','/payment-report','/reject-payment'].includes(path)){
+    if(admin&&path==='/account-payment')await managementCustomer(shopify,body.customer);
+    return await handleLedger({request,env,identity,path,body,actor,rate:await managementRate(env,shopify)});
+  }
   if(path==='/settings'&&admin){
     const prior=await managementSettings(env);
     if(body.version!==prior.version)throw new InputError('Los ajustes cambiaron. Actualizá antes de guardar.',409);
@@ -164,6 +177,11 @@ export async function handleManagement(request,env,shopify,identity,path) {
   }
   if(path==='/command'){
     const prior=await recordFor(env,body.id,identity),commandId=uuid(body.commandId),fingerprint=await hash({...body,csrf:undefined});
+    if(body.action==='payment'){
+      if(!admin)throw new InputError('Acción no autorizada.',403);
+      const result=await handleLedger({request,env,identity,path:'/account-payment',body:{...body,order:prior.id,customer:prior.customer,orderVersion:body.version},actor,rate:await managementRate(env,shopify)});
+      const data=await result.json();return json({...data,record:projection(await recordFor(env,prior.id,identity))},result.status);
+    }
     const previous=prior.commands.find(c=>c.id===commandId);
     if(previous){if(previous.hash!==fingerprint)throw new InputError('El identificador de la acción ya fue utilizado.',409);return json({record:projection(prior),duplicate:true});}
     if(!admin&&body.action!=='accept')throw new InputError('Acción no autorizada.',403);
@@ -182,8 +200,8 @@ export async function handleManagement(request,env,shopify,identity,path) {
     }
     const record=applyCommand(prior,body,actor,{rate:rate?.value,serverLines});
     record.commands.push({id:commandId,hash:fingerprint});
-    const result=await run(env.DB,'UPDATE management_operations SET document=?,version=version+1,updated=? WHERE id=? AND version=?',JSON.stringify(record),Date.now(),prior.id,prior.version);
-    if(!result.meta.changes)throw new InputError('Otra persona modificó la operación. Actualizá antes de continuar.',409);
+    const version=await accountVersion(env,prior.customer);
+    await atomic(env,[await accountLock(env,prior.customer,version),operationWrite(env,{...record,version:prior.version})]);
     return json({record:projection(await recordFor(env,prior.id,identity))});
   }
   throw new InputError('Ruta no encontrada.',404);

@@ -27,6 +27,14 @@ Actualización: 2026-12-09. Alcance principal: tema Dawn y documentación. La op
 - No cambiar plan, checkout, inventario ni integraciones como parte incidental de una tarea del tema.
 - Registrar el estado remoto comprobado en `estado-actual.md`, sin copiar secretos ni información personal.
 
+## Corrección del hover de la cuenta — 09/12/2026
+
+Se verificó en Shopify que `Copia de Respaldo` (`192174981432`) era el tema activo de `garsci-jy.myshopify.com`. Se publicó únicamente `assets/theme-button-icons.js` para excluir `.cbx-management` de la personalización global del tema. El script anterior imponía colores y tamaño mediante la clase `theme-button-managed`, anulando los estados de la app.
+
+Respaldo previo comprobado: `.wrangler/hover-theme-backup/assets/theme-button-icons.js`. Para restaurar exclusivamente ese archivo, ejecutar desde la raíz `shopify theme push --store garsci-jy.myshopify.com --theme 192174981432 --path .wrangler/hover-theme-backup --only assets/theme-button-icons.js --allow-live --nodelete`, después de volver a verificar el tema activo.
+
+Comprobaciones: sintaxis JavaScript, prueba de exclusión con carga inicial y actualizaciones del DOM, y reproducción en navegador con los recursos públicos del tema. La prueba de contraste conserva la personalización de un botón externo a la app. No se cambiaron ajustes del comerciante ni datos de negocio.
+
 ## Mantenimiento documental
 
 - Actualizar el archivo responsable de cada regla; en los demás, usar enlaces.

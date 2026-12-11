@@ -1,6 +1,6 @@
 # Comprabox — reglas comerciales
 
-Actualización: 2026-12-09. Las preguntas siguientes no se consideran aprobadas por existir un valor equivalente en el código histórico.
+Actualización: 2026-12-11. Las preguntas siguientes no se consideran aprobadas por existir un valor equivalente en el código histórico.
 
 ## Reglas aprobadas
 
@@ -24,6 +24,28 @@ Completar la columna Respuesta. Se puede responder por etapas; no hace falta res
 | COM-016 | Tipo de cambio | ¿Fuente, momento de actualización y antigüedad máxima? ¿Qué se muestra si falla la consulta? | La fuente oficial es y será https://bluelytics.com.ar/, la actualización deberá tener la tasa de refrezco más alta dentro de las posibilidades, la tasa se considera reciente durante 1 hora; entre 1 y 2 horas sin actualización se usará la última tasa válida con aviso (respuesta del usuario del 2026-12-09). Si la consulta falla después de 2hs, se trabajará con un dolar base configurable dentro del administrador de la app "comprabox-cotizaciones". |
 | COM-017 | Impuestos y cargos | ¿Los precios mostrados incluyen impuestos? ¿Envío y personalización se incluyen, se excluyen o se informan por separado? | Los precios no incluyen impuestos, el envío y la personalización se cotizan a parte en caso de ser requeridas. |
 | COM-018 | Rentabilidad | ¿Qué costo se usa, cómo se define margen y qué descuentos puede autorizar cada responsable? | PENDIENTE: no publicar costos ni márgenes internos en el tema. |
+
+## Estado de cuenta — decisiones del propietario del 11/12/2026
+
+Fuente: respuestas a los 26 puntos y aclaraciones posteriores en este chat. Estas reglas sustituyen los ejemplos previos del código o del prototipo para esta funcionalidad.
+
+| ID | Regla aprobada |
+| --- | --- |
+| COM-020 | Un pedido confirmado sin pagos ni entrega conserva su cotización vigente y cuenta regresiva. No integra la deuda de cuenta. La deuda se incorpora después de un pago parcial o de entregar mercadería sin pago. |
+| COM-021 | La deuda de productos se conserva en USD. Los pagos acreditados conservan importe original, moneda, tasa y equivalencia histórica; no se revalúan. El Dashboard presenta saldo pendiente USD y equivalente ARS actualizado. |
+| COM-022 | La vigencia por defecto es de 24 horas desde la publicación del presupuesto. Comprabox puede elegir un plazo mayor. Confirmar o pagar parcialmente no reinicia el plazo. Los pagos directos de un pedido en vigencia usan su dólar fijado. Fuera de plazo, el registro directo requiere marcar Pago realizado en vigencia de presupuesto, con fecha dentro de la vigencia y motivo verificable. |
+| COM-023 | Los cobros de estado de cuenta se convierten una sola vez con la tasa vigente al acreditarlos. Se reparten en partes iguales entre los pedidos con saldo; si uno se salda, el sobrante se redistribuye entre los demás. El cliente puede indicar pedidos específicos. No se aplica el criterio de antigüedad propuesto inicialmente. |
+| COM-024 | Cada cobro se registra una sola vez y conserva su distribución por pedido. Los reintentos no duplican cobros. Un pedido pasa a Pagado cuando sus aplicaciones netas cubren su saldo; pagar una parte de la cuenta no marca todos los pedidos como pagados. |
+| COM-025 | Entregar requiere autorización expresa del administrador si hay saldo. La entrega completa pasa el pedido a Finalizados y conserva historial, deuda y pagos posteriores. Entregas parciales por cantidades: PENDIENTE para una etapa posterior. |
+| COM-026 | Cotizaciones sin pagos ni entrega con plazo cumplido pasan a Vencidas y permiten solicitar recotización. El vencimiento de la cotización no elimina la deuda de pedidos con pagos o entregados. |
+| COM-027 | El cliente puede informar pagos y adjuntar comprobantes desde su perfil o cuenta. Hasta que Comprabox los verifique no reducen saldos. Solo el personal autorizado acredita, rechaza o revierte registros, conservando trazabilidad. |
+| COM-028 | Se admiten ARS, USD y USDT; USD y USDT acreditan a 1:1. ARS usa la fuente y contingencias de COM-016. Sin tasa válida se conserva el aviso, sin acreditar dinero. Un respaldo configurado queda identificado en el cobro. |
+| COM-029 | El excedente de un cobro queda a favor en USD. La tarjeta muestra Saldo a favor y el signo + si el saldo neto es favorable. Su aplicación a pedidos requiere indicación expresa y aprobación administrativa. No se registra un segundo ingreso de dinero al utilizar ese crédito. |
+| COM-030 | Los descuentos reducen productos en USD mediante ajustes identificados. Envío, personalización e impuestos se agregan por separado durante revisión de Comprabox y se pagan aparte del saldo de productos. Aclaración posterior: envío expresado en ARS y casilla Envío abonado. No se crean cargos automáticos. |
+| COM-031 | No se aplican intereses, beneficios por diferencias, comisiones ni condonaciones automáticas. Las correcciones conservan el movimiento original y agregan su reversión. Cancelaciones y devoluciones con dinero: PENDIENTE, no habilitar reintegros automáticos. |
+| COM-032 | La tarjeta Pagos registrados muestra equivalente USD acumulado, cantidad y acceso al historial. El estado de cuenta comienza con el lanzamiento de la web; no se importan saldos externos ni se reescriben pagos previos. |
+
+La presentación se define en [Diseño](diseno.md); almacenamiento, límites de comprobantes, validación y recuperación en [el README del Worker](../apps/quote-worker/README.md).
 
 ## Datos técnicos existentes, sin ratificación comercial
 

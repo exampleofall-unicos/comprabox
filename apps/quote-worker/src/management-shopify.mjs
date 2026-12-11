@@ -23,14 +23,31 @@ export async function managementCustomers(shopify,search='',after=null) {
   const result=await shopify.graphql(`query ManagementCustomers($query:String,$after:String){customers(first:50,query:$query,after:$after){nodes{${profileFields}} pageInfo{hasNextPage endCursor}}}`,{query:clean(search,150)||null,after});
   return {clients:result.customers.nodes.map(profileView),nextCursor:result.customers.pageInfo.hasNextPage?result.customers.pageInfo.endCursor:null};
 }
-export async function managementProducts(shopify,env,{ids,search='',after=null}={}) {
+export async function managementCollections(shopify,env) {
+  const collections=new Map(),cursors=new Set();let after=null;
+  do{
+    const result=await shopify.graphql(`query ManagementCollections($publication:ID!,$after:String){collections(first:250,after:$after,sortKey:TITLE){nodes{id title handle publishedOnPublication(publicationId:$publication)} pageInfo{hasNextPage endCursor}}}`,{publication:env.SHOPIFY_PUBLICATION_ID,after});
+    for(const c of result.collections.nodes){
+      const title=c.title.normalize('NFD').replace(/\p{Diacritic}/gu,'').trim().toLowerCase();
+      if(c.publishedOnPublication&&title!=='catalogo'&&c.handle!=='catalogo')collections.set(c.id,{id:c.id.split('/').pop(),title:c.title});
+    }
+    if(!result.collections.pageInfo.hasNextPage)break;
+    after=result.collections.pageInfo.endCursor;
+    if(!after||cursors.has(after))throw new InputError('No pudimos cargar todas las colecciones. Volvé a intentar.',502);
+    cursors.add(after);
+  }while(after);
+  return {collections:[...collections.values()]};
+}
+export async function managementProducts(shopify,env,{ids,search='',after=null,collection=''}={}) {
+  if(collection&&!/^[1-9]\d{0,19}$/.test(collection))throw new InputError('Colección inválida.');
   const variables={publication:env.SHOPIFY_PUBLICATION_ID};
   let result,nodes,pageInfo;
   if(ids){
     if(!ids.length||ids.length>100||ids.some(id=>!/^\d{1,20}$/.test(id)))throw new InputError('Variantes inválidas.');
     result=await shopify.graphql(`query ManagementVariants($ids:[ID!]!,$publication:ID!){shop{currencyCode} nodes(ids:$ids){... on ProductVariant{${variantFields}}}}`,{...variables,ids:ids.map(id=>`gid://shopify/ProductVariant/${id}`)});nodes=result.nodes;
   }else{
-    result=await shopify.graphql(`query ManagementCatalog($query:String,$after:String,$publication:ID!){shop{currencyCode} productVariants(first:50,query:$query,after:$after){nodes{${variantFields}} pageInfo{hasNextPage endCursor}}}`,{...variables,query:clean(search,150)||null,after});nodes=result.productVariants.nodes;pageInfo=result.productVariants.pageInfo;
+    const term=clean(search,150),query=collection?`collection:${collection}${term?` AND (${term})`:''}`:term||null;
+    result=await shopify.graphql(`query ManagementCatalog($query:String,$after:String,$publication:ID!){shop{currencyCode} productVariants(first:50,query:$query,after:$after){nodes{${variantFields}} pageInfo{hasNextPage endCursor}}}`,{...variables,query,after});nodes=result.productVariants.nodes;pageInfo=result.productVariants.pageInfo;
   }
   if(result.shop.currencyCode!=='USD')throw new InputError('La gestión requiere precios nativos de Shopify en USD. Revisá la moneda configurada.',503);
   const products=nodes.filter(n=>n?.product?.status==='ACTIVE'&&n.product.publishedOnPublication).map(n=>{

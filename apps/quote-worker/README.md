@@ -2,17 +2,75 @@
 
 ## Implementación del 09/12/2026
 
-Publicado el 09/12/2026:
+Estado de publicación al 11/12/2026:
 
 - Shopify: **comprabox-gestion-12**, versión `1288090451969`, activa; [detalle de la versión](https://dev.shopify.com/dashboard/228764215/apps/451573645313/versions/1288090451969).
-- Worker: `d472796b-bae9-4ca1-82c6-8a938b32c1f9`, desplegado en `https://comprabox-cotizaciones.facucomprabox.workers.dev`.
-- Migración `0006_management.sql` aplicada; `MANAGEMENT_ENABLED=true`.
+- Worker: `23399f5b-d7d7-4469-8dfc-c52bc5975be3`, desplegado en `https://comprabox-cotizaciones.facucomprabox.workers.dev`.
+- Migraciones `0006_management.sql` y `0007_customer_accounts.sql` aplicadas; `MANAGEMENT_ENABLED=true`.
 - Entrada de la app cambiada a `/admin`, con `embedded=true`; los scopes no se ampliaron.
 - Verificación remota: `/health`, `/admin` y `/admin/client.js` devolvieron 200; API administrativa y de cliente sin autenticación devolvieron 401.
-- La entrada desde Shopify llegó al inicio de sesión del navegador, que no tiene una sesión abierta. Falta aceptación con la sesión real del personal y del cliente; no se afirma una validación real del catálogo o de escrituras de negocio.
+- La tipografía del cliente se verificó en la tienda real el 10/12/2026 con productos cargados. La entrada administrativa requiere iniciar sesión en el navegador de revisión. La comprobación tipográfica no acredita pruebas de nuevas escrituras de negocio.
+
 - Primer uso: configurar WhatsApp y dólar de respaldo en Ajustes. El respaldo no se inicializó con un valor ficticio.
 
-El administrador incluye Inicio, Operaciones, Clientes, Pagos y Ajustes. La sección independiente Catálogo se retiró por instrucción del usuario; la selección de productos continúa dentro de Nueva solicitud y Cotización rápida. El cliente conserva Inicio, Mis pedidos, Cotización rápida y Mi perfil dentro de Dawn. Se utilizan productos y clientes reales de Shopify; nunca se cargan los ejemplos ni el acceso simulado del prototipo en producción.
+### Estado de cuenta, cobros y comprobantes — 11/12/2026
+
+Reglas aprobadas: [COM-020 a COM-032](../../docs/reglas-comerciales.md#estado-de-cuenta--decisiones-del-propietario-del-11122026). La cuenta agrega todos los pedidos del propietario, incluso fuera de la página visible. Conserva los pagos anteriores y no importa movimientos externos. No se envían correos ni se ejecutan transferencias o reintegros.
+
+- `management-ledger.mjs`: saldo de productos, conversión por cobro, reparto igualitario con redistribución de sobrantes, estados financieros y proyecciones del cliente.
+- `management-ledger-service.mjs`: recibos únicos, aplicaciones por pedido, crédito sin aplicar, solicitudes de uso de crédito, aprobación/rechazo y reversión de registros. La cuenta mantiene una versión propia; cada operación conserva su versión y cada acción su clave de idempotencia.
+- Migración aditiva `0007_customer_accounts.sql`: cuentas, recibos, auditoría de acciones, avisos y comprobantes. Un cobro, sus aplicaciones, la actualización de crédito y la aprobación se confirman juntos. Los controles de versión abortan el lote completo ante cambios concurrentes. Se utiliza [la atomicidad de batch de D1](https://developers.cloudflare.com/d1/worker-api/d1-database/), sin transacciones SQL manuales en el Worker.
+- API protegida: GET `/account`, `/payment-reports` (personal), `/payment-file`; POST `/payment-report` (cliente), `/account-payment`, `/apply-credit`, `/reverse-payment`, `/reject-payment` (personal autorizado). Se preservan identidad App Proxy, CSRF y acceso online del personal. `/command` payment delega al mismo registro financiero, conservando su contrato.
+- El aviso admite un adjunto PDF, PNG, JPEG o WebP, hasta 1 MiB. JSON limitado a 1.500.000 bytes exclusivamente en ese endpoint; otros mantienen 64 KiB. Se valida firma binaria, se guarda base64 en una tabla separada y se descarga por API autenticada; no hay URL pública. Este límite mantiene cada fila por debajo de [los 2 MB de D1](https://developers.cloudflare.com/d1/platform/limits/). Retención de comprobantes: PENDIENTE; no se elimina documentación automáticamente.
+- Envío en ARS, personalización e impuestos quedan como cargos adicionales separados, con indicador abonado. Los descuentos explícitos reducen productos en USD. Los ajustes conservan motivo y actor; no se permite que un descuento produzca pagos excedentes sin conciliación. La entrega requiere autorización expresa si hay deuda y finaliza el pedido; posteriores pagos de cuenta no lo reabren.
+- El saldo neto mostrado descuenta el crédito disponible; la vista de cuenta también muestra deuda bruta y crédito separado. Los pedidos no cambian a Pagado hasta recibir aplicaciones efectivas. Usar crédito no crea un nuevo cobro. Una reversión restaura sus aplicaciones y conserva el movimiento original; no representa una devolución bancaria.
+
+Recuperación: conservar todas las tablas y movimientos. `ACCOUNT_WRITES_ENABLED=false` pausa nuevos registros financieros, avisos, ajustes de cargos y entregas, manteniendo las consultas. Corregir y publicar código compatible con el registro nuevo; no volver a una versión que ignore reversiones o crédito, ni restaurar D1 como reversión rutinaria. La migración es compatible con el Worker anterior mientras se realiza el despliegue.
+
+Publicación comprobada el 11/12/2026: Worker `23399f5b-d7d7-4469-8dfc-c52bc5975be3`, bundle `5b5c0db7d048e8f2`; migración 0007 aplicada, sin migraciones pendientes. Punto de recuperación previo: `00000cb3-00000004-0000513e-44dc82c188e4dcdcb105a7c695805595`; Worker anterior `b6548ce9-01d0-467d-8620-6ad1fd448d19`, referencia histórica, no reversión automática segura después de usar la cuenta nueva.
+
+Validación: 125 pruebas del Worker y una de aislamiento del tema aprobadas. Incluye D1/Workers nativo, reparto exacto, crédito, comprobantes privados, aprobación única, corrección, contingencia del dólar, CAS concurrente y reversión completa del lote ante cambios en pedidos. Dos recorridos de interfaz adicionales cubren informe de pago con adjunto, aprobación administrativa, tarjeta de saldo, cancelación de varios pedidos y casilla de envío abonado. Las 18 pruebas de interfaz se repitieron sobre el artefacto final tras fijar visualmente ARS para envío y USD para descuento. CSS sin advertencias; JavaScript/CSS públicos comparados exactamente y versión nueva referenciada por Shopify; API de cuenta sin autenticar rechazada en ambos roles. No se crearon pagos o pedidos de prueba en producción. La revisión visual autenticada continúa pendiente del acceso al navegador de Shopify; las pruebas de interfaz usan servicios y clientes simulados.
+
+### Resumen lateral del cliente — 11/12/2026
+
+Publicado el ajuste de [Tu selección](../../docs/diseno.md#resumen-de-cotización-rápida-del-cliente--11122026) según la captura del propietario. El resumen se recalcula al cambiar cantidades, conserva los escalones por producto y consulta mediante `/catalog?ids=…` las variantes seleccionadas que no estén en el catálogo visible al restaurar la sesión. La consulta conserva la validación de IDs y la restricción a productos activos y publicados. El servidor sigue verificando precio, tasa y disponibilidad al revisar la solicitud.
+
+Refinamiento posterior de la misma fecha publicado: encabezado Subtotal, selector y botón de papelera alineados en una línea con hover rojo del icono, y SKU en lugar del nombre en el resumen. Se actualizaron las pruebas existentes de filas y selección; la consulta y los cálculos no cambian.
+
+Validación: 109 pruebas del Worker compilado y una de aislamiento del tema aprobadas; CSS compilado sin advertencias. Se verificaron cantidades, escalones compartidos por variantes, filtros, selección restaurada, productos no disponibles y redondeo ARS idéntico al servidor. JavaScript y CSS públicos comparados exactamente con el artefacto probado; Shopify referencia `c8001d4d6a247e26`. No se crearon operaciones de prueba reales. La revisión visual autenticada de esta tarjeta queda PENDIENTE; el navegador de revisión sigue esperando el inicio de sesión solicitado anteriormente.
+
+La recuperación de este refinamiento anterior queda sustituida por el procedimiento de Estado de cuenta de este README. Después de registrar cobros nuevos no volver a Workers que ignoren recibos, crédito o reversiones.
+
+El administrador incluye Inicio, Operaciones, Clientes, Pagos y Ajustes. La sección independiente Catálogo se retiró por instrucción del usuario; la selección de productos continúa dentro de Nueva solicitud y Cotización rápida. El cliente incluye Dashboard, Mis pedidos, Cotización rápida y Mi perfil dentro de Dawn. Se utilizan productos y clientes reales de Shopify; nunca se cargan los ejemplos ni el acceso simulado del prototipo en producción.
+
+### Refinamiento de interfaz — 09/12/2026
+
+Logo e iconos de caja sustituidos por el diseño con cinta superior; eliminada la fila Inicio / Mi cuenta del cliente. Todos los buscadores y el filtro de estado de gestión se aplican automáticamente, sin botones Buscar. La decisión visual se mantiene en [Diseño](../../docs/diseno.md#refinamiento-de-interacción--09122026).
+
+La cotización rápida del cliente consulta todas las colecciones publicadas mediante `/collections`, excluye Catálogo y combina el buscador con el filtro nativo de variantes por colección. Se mantienen los filtros al paginar y las cantidades al cambiar de colección. Tipografía normal fuera de los títulos y textos retirados según Diseño. Verificación visual local en escritorio y 375 px: textos de apoyo en peso 400 y títulos en 650, sin desborde horizontal. Recursos publicados comparados exactamente y nueva API sin autenticación rechazada con 401.
+
+Último refinamiento de los filtros: tamaño según texto, letra de 12 px y estados hover/seleccionado según [Diseño](../../docs/diseno.md#refinamiento-de-interacción--09122026). La versión de los recursos incluye los estilos para renovar la caché también en cambios solo de CSS. Validación de este ajuste: 18 pruebas de gestión y cliente sobre el artefacto de Wrangler, revisión visual y comparación exacta del CSS publicado.
+
+Corrección de compatibilidad posterior, 09/12/2026: la comprobación anterior de la app aislada no detectó que el tema añadía `theme-button-managed` y anulaba colores y tamaño. Se corrigió `assets/theme-button-icons.js` en el tema activo para excluir `.cbx-management`, sin nuevo despliegue del Worker. Verificado hover sin seleccionar y estado seleccionado con los recursos publicados del tema; prueba de regresión para carga inicial y DOM regenerado. [Respaldo y recuperación](../../docs/operacion.md#corrección-del-hover-de-la-cuenta--09122026).
+
+### Tipografía de ambos paneles — 10/12/2026
+
+Publicado el ajuste definido en [Diseño](../../docs/diseno.md#tipografía-compartida-de-los-paneles--10122026). La fuente compartida normaliza cuerpo, controles, celdas, estados y precios por producto. Validación de este ajuste: 18 pruebas de gestión y cliente sobre el artefacto de Wrangler y una prueba de compatibilidad del tema; revisión visual y de estilos computados en administrador y cliente, en escritorio y móvil. Se revisaron inicio, clientes, modal de edición, ajustes, perfil y cotización rápida con servicios simulados. En cliente se cargaron los recursos del tema. El CSS publicado se comparó exactamente con la fuente verificada y la página ya referencia su nueva versión.
+
+Corrección posterior de la familia, 10/12/2026: **Roboto Regular 400** explícita, desde el archivo publicado de la tienda, con familia aislada Comprabox Roboto. El código anterior seguía pidiendo Inter; Dawn solo publicaba esa familia en peso 700. No bastaba con declarar peso 400. Ahora el cuerpo declara familia y peso con prioridad dentro de la app; los nombres de producto también quedan en 400. Se comprobó en ambos paneles simulados que la variante regular estaba cargada mediante FontFaceSet y que cuerpo, tablas, controles y formularios tenían peso 400. La prueba del cliente incluye las fuentes reales publicadas de Dawn y reglas tardías de negrita en un contenedor rte. Pasaron 18 pruebas del artefacto final; la prueba de aislamiento del tema también pasó. CSS publicado comparado exactamente.
+
+**Verificación dentro de Shopify, 10/12/2026:** cliente comprobado en el navegador de revisión, en `comprabox.com.ar/apps/comprabox-quotes/account#/cotizar`: 10 filas de productos y 74 elementos de cuerpo con Roboto Regular cargada y peso 400; sin errores visibles ni personalización global del tema sobre los controles de la app. No se cambiaron cantidades ni se enviaron solicitudes. **Administrador PENDIENTE:** Shopify pide iniciar sesión en el navegador de revisión. Las ventanas existentes de Brave y Chrome no autorizaron el control; se deja la entrada administrativa preparada para intervención del propietario.
+
+### Dashboard, vigencia y direcciones — 10/12/2026
+
+Implementados los ocho ajustes solicitados por el propietario; criterios visuales en [Diseño](../../docs/diseno.md#panel-del-cliente-y-controles--10122026).
+
+- Dashboard del cliente con contadores por estado sobre todas sus operaciones, grupos recientes y consulta de estados paginada en servidor. La API restringe tanto registros como contadores al propietario y aporta hora de referencia.
+- Cuenta regresiva actualizada cada segundo desde `snapshot.due`; sin contador para solicitudes sin presupuesto ni plazo inventado para condiciones de entrega. No reinicia ni modifica la fecha guardada. Al vencer, actualiza la presentación y ofrece la recotización según las reglas existentes.
+- Direcciones de entrega en `deliveryAddresses` dentro del metafield JSON de perfil existente `$app.quote_profile`, con validación en servidor, CSRF, identidad propietaria, bloqueo y control de versión. Agregar, editar, eliminar y marcar principal; editar otros datos desde formularios anteriores conserva las direcciones. Es el libro de direcciones de la app: no sustituye automáticamente el domicilio de pedidos ni el libro nativo de Shopify. No requiere migración ni scopes nuevos. Para revertir la interfaz, conservar la preservación de `deliveryAddresses` en `account-profile.mjs`.
+- Filas del cliente con imagen, nombre, SKU, precio, menos/más, cantidad, quitar y total; conserva selección y escalones al cambiar cantidades o filtros. Se retira el texto unitario indicado. Botones sin pseudocontornos negros y refrescar naranja en ambos roles; Roboto vigente.
+
+Validación: 106 pruebas del Worker y una de aislamiento del tema aprobadas; 25 pruebas de gestión y perfil repetidas sobre el artefacto final tras el último ajuste de CSS. Sintaxis CSS validada. JavaScript y CSS publicados comparados exactamente; Shopify referencia `fe95a6e50985a533`. Servicios y datos de prueba simulados, sin escribir direcciones u operaciones de prueba en producción. La revisión visual autenticada de esta actualización sigue pendiente del inicio de sesión solicitado en Shopify; no se afirma una validación visual de las pantallas nuevas dentro de esa sesión.
 
 ### Registro del negocio
 
@@ -20,7 +78,7 @@ El administrador incluye Inicio, Operaciones, Clientes, Pagos y Ajustes. La secc
 - Publicar fija líneas, importes USD/ARS, tasa, fecha y vencimiento. La vigencia predeterminada es 24 horas corridas. Los términos de recepción se presentan como recepción del presupuesto; la condición de entrega vence al marcar Entregado.
 - Revisar una publicación conserva sus versiones. No se revisan presupuestos ya confirmados o con pagos sin una nueva gestión.
 - Confirmar comercialmente no cobra ni reinicia el vencimiento. El cliente confirma con su identidad y la versión actual.
-- Pagos externos parciales o completos en ARS, USD o USDT. ARS utiliza la tasa del presupuesto; USD y USDT se registran al equivalente 1:1 del prototipo. Solo se registra un cobro que el equipo declara recibido: no se ejecutan transferencias, checkout, facturación fiscal ni mutaciones financieras de Shopify.
+- Pagos externos y crédito según [las reglas aprobadas de cuenta](../../docs/reglas-comerciales.md#estado-de-cuenta--decisiones-del-propietario-del-11122026). El registro distingue pago directo durante vigencia, cobro general al dólar vigente y comprobante pendiente de verificación. No ejecuta transferencias, checkout ni mutaciones financieras de Shopify.
 - Preparación, entrega, notas y actores se guardan en servidor. La proyección del cliente excluye notas internas, referencias de pagos, actores administrativos y claves de deduplicación.
 - Cada actualización exige la versión que se leyó y un identificador de acción. Los reintentos no duplican pagos ni solicitudes. Alias persistentes permiten recuperar también solicitudes idénticas enviadas con UUID distintos.
 - La carga de solicitudes es paginada. Los contadores del inicio se consultan sobre todas las operaciones del propietario, no sobre la primera página.
@@ -57,9 +115,9 @@ La migración 0006 es aditiva y no modifica tablas nativas anteriores. Antes de 
 
 La tabla de preparaciones del carrito contiene datos transitorios y requiere retención operativa. No borrar operaciones ni pagos para corregir un incidente: preservar auditoría y definir la conciliación con el propietario. Las copias históricas y el prototipo permanecen sin modificación.
 
-Validación local: 90 pruebas aprobadas; 15 comprobaciones sobre el artefacto de Wrangler. Navegador con Shopify simulado: creación y revisión, publicación y vista del cliente. No se ejecutan cobros ni se envían correos de prueba. La aceptación real de sesiones y la respuesta del catálogo se comprueban por separado.
+Validación de la incorporación de colecciones: 99 pruebas aprobadas contra el artefacto final de Wrangler, incluidas búsquedas automáticas, colecciones paginadas, conservación de cantidades y respuestas fuera de orden. Bundle publicado `fe95a6e50985a533`, comprobado por comparación exacta del recurso público. Revisión visual local de los dos paneles con Shopify simulado. Navegador con Shopify simulado: creación y revisión, publicación y vista del cliente. No se ejecutan cobros ni se envían correos de prueba. La aceptación real de sesiones y la respuesta del catálogo se comprueban por separado.
 
-Referencias técnicas: [App Bridge y token exchange](https://shopify.dev/docs/apps/build/authentication-authorization/implement-token-exchange), [ID Token API](https://shopify.dev/docs/api/app-home/latest/apis/authentication-and-data/id-token-api), [productVariants](https://shopify.dev/docs/api/admin-graphql/latest/queries/productVariants).
+Referencias técnicas: [App Bridge y token exchange](https://shopify.dev/docs/apps/build/authentication-authorization/implement-token-exchange), [ID Token API](https://shopify.dev/docs/api/app-home/latest/apis/authentication-and-data/id-token-api), [productVariants y filtro collection](https://shopify.dev/docs/api/admin-graphql/latest/queries/productVariants), [colecciones y paginación](https://shopify.dev/docs/api/admin-graphql/latest/queries/collections).
 
 ## Historial anterior — no usar como especificación de la gestión externa
 

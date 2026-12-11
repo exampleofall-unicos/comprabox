@@ -3,15 +3,16 @@ import { InputError, paymentDeadline, cents } from './quote-domain.mjs';
 export const TERMS = [['HOURS_24','24 horas corridas'],['RECEIPT','Al recibir el presupuesto'],['FULFILLMENT','Al entregar'],['NET_7','7 días'],['NET_15','15 días'],['NET_30','30 días'],['FIXED','Fecha fija']];
 export const METHODS = ['Efectivo en pesos','Efectivo en dólares','Transferencia en pesos','Transferencia en USDT'];
 export const STAGES = ['Sin iniciar','En preparación','Listo para entregar','Entregado'];
+export const chargeTotal = r => (r.charges||[]).reduce((n,c)=>n+(c.kind==='discount'?-c.amount:0),0);
 export const total = r => r.lines.reduce((sum,l) => safe(sum + l.unit*l.qty), 0);
-export const paid = r => r.payments.reduce((sum,p) => safe(sum+p.usd),0);
+export const paid = r => r.payments.reduce((sum,p) => safe(sum+(p.reversedAt?0:p.usd)),0);
 export const balance = r => Math.max(0,(r.snapshot?.usd ?? total(r))-paid(r));
-export const expired = (r,now=Date.now()) => !!r.snapshot?.due && Date.parse(r.snapshot.due)<=now && paid(r)===0 && !['cancelled','closed'].includes(r.commercial);
+export const expired = (r,now=Date.now()) => !!r.snapshot?.due && Date.parse(r.snapshot.due)<=now && paid(r)===0 && r.stage!=='Entregado' && !['cancelled','closed'].includes(r.commercial);
 export function status(r,now=Date.now()) {
   if(r.commercial==='cancelled') return 'Cancelada';
-  if(r.commercial==='closed') return 'Finalizada';
+  if(r.commercial==='closed'||r.stage==='Entregado') return 'Finalizada';
   if(expired(r,now)) return 'Vencida';
-  if(r.commercial==='agreed') return 'Confirmada';
+  if(r.commercial==='agreed'&&paid(r)>0) return 'Confirmada';
   return r.snapshot?'Vigente':'Por revisar';
 }
 export function safe(value) { if(!Number.isSafeInteger(value)||value<0) throw new InputError('El importe supera el límite permitido.'); return value; }
@@ -55,7 +56,7 @@ export function newOperation({id,customer,contact,quote,method,personalization,m
 }
 export function applyCommand(record,body,actor,{now=Date.now(),rate,serverLines}={}) {
   const r=structuredClone(record),active=!['cancelled','closed'].includes(r.commercial);
-  if(!active) throw new InputError('Esta operación está cerrada.',409);
+  if(!active&&!['adjust','charge-paid','note'].includes(body.action)) throw new InputError('Esta operación está cerrada.',409);
   const action=body.action;
   if(action==='note') {
     r.notes.push({text:clean(body.text,2000),date:new Date(now).toISOString(),actor});
@@ -78,30 +79,41 @@ export function applyCommand(record,body,actor,{now=Date.now(),rate,serverLines}
     if(!TERMS.some(([t])=>t===body.terms)) throw new InputError('Elegí una condición de vigencia.');
     // RECEIPT is immediate here, explicitly labelled as receipt of this budget.
     const due=paymentDeadline(body.terms,new Date(now).toISOString(),body.fixed);
-    r.snapshot={usd:total(r),ars:safe(Math.round(total(r)*rate)),rate,issued:new Date(now).toISOString(),due,terms:body.terms,lines:structuredClone(r.lines),version:r.versions.length+1};
+    if(!due||Date.parse(due)-now<86400000)throw new InputError('La vigencia debe ser de al menos 24 horas.');
+    r.snapshot={productsUsd:total(r),charges:structuredClone(r.charges||[]),usd:safe(total(r)+chargeTotal(r)),ars:safe(Math.round((total(r)+chargeTotal(r))*rate)),rate,issued:new Date(now).toISOString(),due,terms:body.terms,lines:structuredClone(r.lines),version:r.versions.length+1};
     r.versions.push(structuredClone(r.snapshot));
     history(r,'Presupuesto publicado. Comienza su vigencia.',actor,now);
   } else if(action==='revision') {
     if(!r.snapshot||paid(r)>0||r.commercial==='agreed') throw new InputError('No se puede revisar una operación confirmada o con pagos.',409);
     r.snapshot=null; r.acceptedAt=null; history(r,'Nueva versión en revisión; el presupuesto anterior se conserva.',actor,now);
+  } else if(action==='adjust') {
+    if(r.commercial==='cancelled')throw new InputError('La operación está cancelada.',409);
+    const types=['shipping','personalization','tax','discount'],kind=body.kind,amount=cents(body.amount);
+    if(!types.includes(kind)||!amount)throw new InputError('Revisá el ajuste.');
+    const currency=kind==='discount'?'USD':kind==='shipping'?'ARS':body.currency;
+    if(!['ARS','USD'].includes(currency))throw new InputError('Elegí la moneda del cargo.');
+    const adjustment={id:body.commandId,kind,amount,currency,paid:false,date:new Date(now).toISOString(),reason:clean(body.reason||'',500),actor};
+    if(!adjustment.reason)throw new InputError('Indicá el motivo del ajuste.');
+    const next={...r,charges:[...(r.charges||[]),adjustment]};
+    if(total(r)+chargeTotal(next)<paid(r))throw new InputError('El ajuste dejaría pagos por encima del total. Requiere conciliación.',409);
+    r.charges=next.charges;
+    if(r.snapshot){r.snapshot={...r.snapshot,charges:structuredClone(r.charges),usd:safe((r.snapshot.productsUsd??total(r))+chargeTotal(r)),ars:safe(Math.round(((r.snapshot.productsUsd??total(r))+chargeTotal(r))*r.snapshot.rate))};}
+    history(r,'Cargo o descuento registrado.',actor,now);
+  } else if(action==='charge-paid') {
+    const charge=r.charges?.find(c=>c.id===body.charge&&c.kind!=='discount');
+    if(!charge)throw new InputError('Cargo no encontrado.');
+    charge.paid=body.paid===true||body.paid==='on';charge.paidAt=charge.paid?new Date(now).toISOString():null;
+    history(r,charge.paid?'Cargo adicional marcado como abonado.':'Cargo adicional marcado como pendiente.',actor,now);
   } else if(action==='confirm'||action==='accept') {
     if(!r.snapshot||expired(r,now)) throw new InputError('Se necesita un presupuesto publicado y vigente.',409);
     if(r.commercial!=='agreed') { r.commercial='agreed';r.acceptedAt=new Date(now).toISOString();history(r,'Cotización confirmada comercialmente, sin registrar un pago.',actor,now); }
   } else if(action==='payment') {
-    if(!r.snapshot) throw new InputError('Publicá el presupuesto antes de registrar pagos.');
-    const value=cents(body.amount),currency=body.currency,method=body.method;
-    if(!METHODS.includes(method)||!['ARS','USD','USDT'].includes(currency)||!value) throw new InputError('Revisá el importe y el medio de pago.');
-    const expected=method===METHODS[0]||method===METHODS[2]?'ARS':method===METHODS[1]?'USD':'USDT';
-    if(expected!==currency) throw new InputError('El medio de pago y la moneda no coinciden.');
-    const paymentRate=currency==='ARS'?r.snapshot.rate:1,usd=Math.round(value/paymentRate);
-    const when=Date.parse(body.date);
-    if(!Number.isFinite(when)||when>now+60000||when<Date.parse(r.created)) throw new InputError('Revisá la fecha del pago.');
-    if(usd<=0||usd>balance(r)) throw new InputError('El pago supera el saldo o es demasiado pequeño.');
-    r.payments.push({id:body.commandId,amount:value,currency,rate:paymentRate,usd,method,date:new Date(when).toISOString(),reference:clean(body.reference||'',200),note:clean(body.note||'',1000),actor});
-    history(r,'Pago externo registrado.',actor,now);
+    throw new InputError('Los pagos se registran mediante el estado de cuenta.',409);
   } else if(action==='stage') {
     if(r.commercial!=='agreed'||!STAGES.includes(body.stage)) throw new InputError('Confirmá comercialmente antes de actualizar la preparación.');
+    if(body.stage==='Entregado'&&balance(r)>0&&body.allowDebt!==true&&body.allowDebt!=='on')throw new InputError('Autorizá expresamente la entrega con saldo pendiente.');
     r.stage=body.stage;
+    if(body.stage==='Entregado'){r.commercial='closed';r.deliveredAt=new Date(now).toISOString();history(r,'Pedido finalizado por entrega. Se conserva su estado de pago.',actor,now);}
     if(body.stage==='Entregado'&&r.snapshot?.terms==='FULFILLMENT'&&!r.snapshot.due) r.snapshot.due=new Date(now).toISOString();
     history(r,`Preparación actualizada: ${body.stage}.`,actor,now);
   } else if(action==='cancel') {
@@ -115,7 +127,8 @@ export function applyCommand(record,body,actor,{now=Date.now(),rate,serverLines}
 }
 export function customerView(r) {
   return {id:r.id,number:r.number,version:r.version,created:r.created,source:r.source,method:r.method,personalization:r.personalization,message:r.message,
-    lines:r.snapshot?.lines||r.lines,snapshot:r.snapshot,commercial:r.commercial,stage:r.stage,acceptedAt:r.acceptedAt,status:status(r),paid:paid(r),balance:balance(r),canRequote:expired(r),
+    lines:r.snapshot?.lines||r.lines,snapshot:r.snapshot?{...r.snapshot,charges:(r.snapshot.charges||[]).map(({actor,...c})=>c)}:null,commercial:r.commercial,stage:r.stage,acceptedAt:r.acceptedAt,status:status(r),paid:paid(r),balance:balance(r),canRequote:expired(r),
     history:r.history.filter(e=>!e.internal).map(({text,date})=>({text,date})),
-    payments:r.payments.map(({amount,currency,usd,method,date})=>({amount,currency,usd,method,date}))};
+    charges:(r.charges||[]).map(({actor,...c})=>c),deliveredAt:r.deliveredAt,
+    payments:r.payments.map(({id,receiptId,amount,currency,usd,method,date,rate,reversedAt})=>({id,receiptId,amount,currency,usd,method,date,rate,reversedAt}))};
 }
